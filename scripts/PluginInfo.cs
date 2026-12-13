@@ -4,6 +4,6 @@ namespace SkinwalkersCompat
     {
         public const string PLUGIN_GUID = "ALAN_TEAM.SkinwalkersCompat";
         public const string PLUGIN_NAME = "SkinwalkersCompat";
-        public const string PLUGIN_VERSION = "2.1.5";
+        public const string PLUGIN_VERSION = "2.2.0";
     }
 }

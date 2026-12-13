@@ -37,6 +37,7 @@
             }
 
             CreateSkinwalkerModPersistent();
+            DiagnosticWavGuard.Install();
             SetDissonanceLogLevel();
 
             SceneManager.sceneLoaded += SkinwalkerNetworkManagerHandler.OnSceneLoaded;
@@ -45,6 +46,7 @@
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= SkinwalkerNetworkManagerHandler.OnSceneLoaded;
+            DiagnosticWavGuard.Uninstall();
         }
 
         private void SetDissonanceLogLevel()

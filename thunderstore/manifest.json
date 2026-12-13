@@ -1,8 +1,8 @@
 {
   "name": "SkinwalkersCompat",
-  "version_number": "2.1.5",
+  "version_number": "2.2.0",
   "website_url": "https://github.com/AlanCratys/OptimizedSkinwalkers",
-  "description": "The monsters have learned to mimic your friends' voices - rebuilt and fixed from OptimizedSkinwalkers for Lethal Company V81 with working host sync and modded enemy whitelist/blacklist.",
+  "description": "The monsters mimic your friends' voices - rebuilt for Lethal Company V81 with synced voice playback, pure-client fallback, host config sync, and modded enemy whitelist/blacklist.",
   "dependencies": [
     "BepInEx-BepInExPack-5.4.2100"
   ]

@@ -12,7 +12,9 @@
     public class SkinwalkerModPersistent : MonoBehaviour
     {
         private const int MAX_CACHED_AUDIO = 200;
+        private const int MAX_SYNCED_CLIENT_FALLBACK_CLIPS = 20;
         private const long MIN_VALID_WAV_BYTES = 44;
+        private const long MAX_VALID_WAV_BYTES = 2_600_000;
         private const float MIN_AUDIBLE_PEAK = 0.015f;
         private const int SILENCE_SAMPLE_WINDOW = 4096;
 
@@ -23,6 +25,7 @@
         private readonly HashSet<string> failedAudioPaths = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> loadedRecordedPaths = new(StringComparer.OrdinalIgnoreCase);
         private RoundManager roundManager;
+        private AudioClip pendingUploadClip;
 
         private bool isCleaningAudioCache;
         private bool recordingEnabled;
@@ -93,6 +96,21 @@
                 ScanThenCacheWavFiles(recordedAudioFolderPath, cachedRecordedAudio, true);
             }
 
+            if (pendingUploadClip != null)
+            {
+                if (SkinwalkerNetworkManager.Instance is { IsHostSession: false, IsHostSyncedPlaybackActive: true } netManager)
+                {
+                    if (netManager.TryUploadRecordedClipToHost(pendingUploadClip))
+                    {
+                        pendingUploadClip = null;
+                    }
+                }
+                else
+                {
+                    pendingUploadClip = null;
+                }
+            }
+
             HandleRoundManagerState();
             HandleSkinwalkerBehaviour();
         }
@@ -105,7 +123,23 @@
             {
                 try
                 {
-                    Directory.Delete(recordedAudioFolderPath, recursive: true);
+                    foreach (string file in Directory.GetFiles(recordedAudioFolderPath))
+                    {
+                        try
+                        {
+                            File.Delete(file);
+                        }
+                        catch (IOException)
+                        {
+                            // Active Dissonance handle will be released on process exit and cleaned on next startup.
+                        }
+                    }
+
+                    if (Directory.GetFiles(recordedAudioFolderPath).Length == 0 &&
+                        Directory.GetDirectories(recordedAudioFolderPath).Length == 0)
+                    {
+                        Directory.Delete(recordedAudioFolderPath, recursive: false);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -414,13 +448,15 @@
             SkinwalkerLogger.Log($"Modded enemy detected: enemyName='{enemyName}', type='{enemyType.Name}', fullName='{enemyType.FullName}' -> enabled={enabled} ({source})");
         }
 
-        private static bool IsWavFileReadyForRead(string path)
+        private static bool TryCheckWavFileReady(string path, out long fileLength)
         {
+            fileLength = 0;
             try
             {
                 // Requesting FileShare.Read (without Write) fails with IOException if Dissonance still holds a write lock.
                 using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                return stream.Length > MIN_VALID_WAV_BYTES;
+                fileLength = stream.Length;
+                return fileLength > MIN_VALID_WAV_BYTES;
             }
             catch (IOException)
             {
@@ -442,7 +478,19 @@
                     continue;
                 }
 
-                if (!File.Exists(path) || failedAudioPaths.Contains(path) || !IsWavFileReadyForRead(path) || !inFlightAudioPaths.Add(path))
+                if (!File.Exists(path) || failedAudioPaths.Contains(path) || !TryCheckWavFileReady(path, out long fileLength))
+                {
+                    continue;
+                }
+
+                if (deleteAfterCaching && fileLength > MAX_VALID_WAV_BYTES)
+                {
+                    loadedRecordedPaths.Add(path);
+                    TryDeleteRecordedFile(path);
+                    continue;
+                }
+
+                if (!inFlightAudioPaths.Add(path))
                 {
                     continue;
                 }
@@ -467,6 +515,16 @@
                             if (!deleteAfterCaching || (audioClip.length > 0.9f && HasAudibleSignal(audioClip)))
                             {
                                 referencedList.Add(audioClip);
+
+                                if (deleteAfterCaching &&
+                                    SkinwalkerNetworkManager.Instance is { IsHostSession: false, IsHostSyncedPlaybackActive: true } netManager)
+                                {
+                                    if (!netManager.TryUploadRecordedClipToHost(audioClip))
+                                    {
+                                        pendingUploadClip = audioClip;
+                                    }
+                                    TrimSyncedClientFallbackCache();
+                                }
                             }
                             else
                             {
@@ -485,6 +543,9 @@
                 {
                     inFlightAudioPaths.Remove(path);
                 }
+
+                // Spread multi-file decoding across frames to avoid main-thread hitches.
+                yield return null;
             }
 
             if (!isCleaningAudioCache && cachedRecordedAudio.Count > MAX_CACHED_AUDIO)
@@ -620,8 +681,45 @@
             isCleaningAudioCache = false;
         }
 
+        public bool CanAcceptSyncedClip()
+        {
+            return cachedRecordedAudio.Count < MAX_CACHED_AUDIO;
+        }
+
+        public void AddSyncedRecordedClip(AudioClip clip)
+        {
+            if (clip == null)
+            {
+                return;
+            }
+
+            cachedRecordedAudio.Add(clip);
+            if (!isCleaningAudioCache && cachedRecordedAudio.Count > MAX_CACHED_AUDIO)
+            {
+                StartCoroutine(CleanAudioCache());
+            }
+        }
+
+        private void TrimSyncedClientFallbackCache()
+        {
+            while (cachedRecordedAudio.Count > MAX_SYNCED_CLIENT_FALLBACK_CLIPS)
+            {
+                AudioClip oldest = cachedRecordedAudio[0];
+                cachedRecordedAudio.RemoveAt(0);
+                if (ReferenceEquals(oldest, pendingUploadClip))
+                {
+                    pendingUploadClip = null;
+                }
+                if (oldest != null)
+                {
+                    Destroy(oldest);
+                }
+            }
+        }
+
         public void ClearCache()
         {
+            pendingUploadClip = null;
             foreach (AudioClip clip in cachedRecordedAudio)
             {
                 if (clip != null)

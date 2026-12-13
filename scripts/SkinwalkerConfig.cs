@@ -10,6 +10,7 @@ namespace SkinwalkersCompat
         public const int CUSTOM_SOUND_FREQUENCY_MIN = 0;
         public const int CUSTOM_SOUND_FREQUENCY_MAX = 100;
         public const float DEFAULT_VOICE_FREQUENCY = 1f;
+        public const bool DEFAULT_SYNC_VOICE_PLAYBACK = true;
         public const bool DEFAULT_INSIDE_ENEMIES = true;
         public const bool DEFAULT_OUTSIDE_ENEMIES = true;
         public const bool DEFAULT_DAYTIME_ENEMIES = false;
@@ -20,6 +21,7 @@ namespace SkinwalkersCompat
         private const string MONSTER_VOICES = "Monster Voices";
 
         public static ConfigEntry<float> VoiceLineFrequency;
+        public static ConfigEntry<bool> SyncVoicePlayback;
         public static ConfigEntry<bool> KeepFilesBetweenSessions;
         public static ConfigEntry<float> TimeForFileCaching;
         public static ConfigEntry<bool> AddCustomFiles;
@@ -54,6 +56,14 @@ namespace SkinwalkersCompat
                                                 $"\nSetting this to 0 disables the mod." +
                                                 $"\n[中文] 默认值为 {DEFAULT_VOICE_FREQUENCY}，每只怪物每 {SkinwalkerBehaviour.PLAY_INTERVAL_MIN}~{SkinwalkerBehaviour.PLAY_INTERVAL_MAX} 秒模仿一次语音；设为 2 频率翻倍，0.5 减半，0 禁用。");
             SkinwalkerLogger.Log($"VoiceLineFrequency; VALUE LOADED FROM CONFIG: {VoiceLineFrequency.Value}");
+
+            SyncVoicePlayback = configFile.Bind("Voice Settings",
+                                                "Sync Voice Playback",
+                                                DEFAULT_SYNC_VOICE_PLAYBACK,
+                                                "When enabled by the host, all clients running SkinwalkersCompat hear the exact same mimicked voice clip from the same monster at the same time (compressed 12kHz IMA ADPCM over Netcode)." +
+                                                "\nIf the host does not have SkinwalkersCompat installed (or sets this to false), clients automatically fall back to client-side local playback." +
+                                                "\n[中文] 房主启用后，所有安装 SkinwalkersCompat 的玩家会在同一时刻听到同一只怪物说出完全相同的语音（12kHz IMA ADPCM 轻量压缩同步）；若房主未装本 Mod 或关闭此项，客机自动回退为纯客户端本地播放。");
+            SkinwalkerLogger.Log($"SyncVoicePlayback; VALUE LOADED FROM CONFIG: {SyncVoicePlayback.Value}");
         }
 
         private static void GenerateMonsterVoicesConfig(ConfigFile configFile)

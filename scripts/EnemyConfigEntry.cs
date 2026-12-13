@@ -66,7 +66,7 @@
                 nameof(DoublewingAI) => "鳐鱼",
                 nameof(MaskedPlayerEnemy) => "面具人",
                 nameof(NutcrackerEnemyAI) => "胡桃夹子",
-                nameof(RadMechAI) => "机甲/老鸟",
+                nameof(RadMechAI) => "机甲/旧鸟",
                 nameof(PumaAI) => "菲奥帕兽",
                 nameof(DocileLocustBeesAI) => "蝗虫群",
                 nameof(CentipedeAI) => "抱脸虫",

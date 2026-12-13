@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.0
+- Added **Hybrid Host-Synced Voice Playback with Pure-Client Fallback** (`Sync Voice Playback`, default `true`):
+  - When both host and clients have `SkinwalkersCompat` (and host keeps `Sync Voice Playback = true`), the host drives monster voice mimic timing and broadcasts compressed **12 kHz mono 4-bit IMA ADPCM** clips (`<= 36 KB`, silence-trimmed, 6s cap) via Netcode `CustomMessagingManager` so all nearby players hear the exact same mimicked voice from the same monster at the exact same moment.
+  - Added rate-limited client-to-host clip contribution (`SkinwalkersCompat_UploadClip`) so the host's synchronized pool includes the host's own voice as well as all teammates' voices.
+  - Preserved `DressGirlAI` (Ghost Girl) haunt isolation so only the haunted player hears her synchronized mimicry.
+  - If the host does **not** have `SkinwalkersCompat` (or disables `Sync Voice Playback`), clients seamlessly fall back to 100% local client-side playback with zero errors or `NetworkPrefab` requirements.
+  - Maintained backward compatibility with v2.1.5 clients/hosts via protocol-versioned handshake (`PROTOCOL_VERSION = 2`) and trailing config flag.
+- Added `DiagnosticWavGuard` (Harmony guard on `Dissonance.Audio.AudioFileWriter.WriteSamples`) capping per-session diagnostic WAV writes at 2.4 MB (~12.5s @ 48 kHz) and suppressing OS I/O write errors (e.g. Win32 error 1450) so open-mic teammates cannot cause 100+ MB WAVs or audio-thread error spam.
+- Added `MAX_VALID_WAV_BYTES` (2.6 MB) pre-check before `UnityWebRequest` loading, frame-paced multi-file WAV decoding (`yield return null`), 8-second `AudioClip` read cap in `VoiceAudioCodec`, and `pendingUploadClip` retry for reliable 2-player host-voice capture.
+
 ## 2.1.5
 - Fixed `ProtocolError` warning spam when scanning WAV files still being actively written/locked by Dissonance (`IsWavFileReadyForRead` checks `FileShare.Read` and WAV header length before requesting via `UnityWebRequest`, and tracks unreadable files in `failedAudioPaths` to avoid repeated warnings).
 - Fixed native Unity `AudioClip` memory leak after recorded voice clips finish playing (`ScheduleDestroyAfterPlayback` safely destroys one-shot recorded clips after playback completes, while keeping custom sounds pooled).

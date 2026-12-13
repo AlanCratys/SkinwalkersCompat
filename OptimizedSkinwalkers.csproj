@@ -6,7 +6,7 @@
     <RootNamespace>SkinwalkersCompat</RootNamespace>
     <Authors>AlanCratys (ALAN_TEAM)</Authors>
     <Description>SkinwalkersCompat - Lethal Company V81 compatible voice-mimicking mod with host config sync and modded enemy whitelist/blacklist</Description>
-    <Version>2.1.5</Version>
+    <Version>2.2.0</Version>
     <LangVersion>latest</LangVersion>
     <GameDir Condition="'$(GameDir)' == ''">D:\STEAM\steamapps\common\Lethal Company</GameDir>
     <ManagedDir>$(GameDir)\Lethal Company_Data\Managed</ManagedDir>
@@ -14,6 +14,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="0Harmony">
+      <HintPath>$(BepInExCoreDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="BepInEx">
       <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
       <Private>false</Private>
@@ -28,6 +32,10 @@
     </Reference>
     <Reference Include="Unity.Netcode.Runtime">
       <HintPath>$(ManagedDir)\Unity.Netcode.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.Collections">
+      <HintPath>$(ManagedDir)\Unity.Collections.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine">
