@@ -85,6 +85,7 @@
                 if (playOnHost)
                 {
                     audioSource.PlayOneShot(girlSample);
+                    MaskedPresentation.NotifyVoicePlayback(ai, girlSample);
                 }
                 else
                 {
@@ -116,6 +117,7 @@
             if (hostInRange)
             {
                 audioSource.PlayOneShot(sample);
+                MaskedPresentation.NotifyVoicePlayback(ai, sample);
             }
 
             if (remoteInRange)
@@ -149,6 +151,7 @@
                 SkinwalkerModPersistent.Instance.TryGetSample(out AudioClip sample, out bool shouldDestroyAfterPlay))
             {
                 audioSource.PlayOneShot(sample);
+                MaskedPresentation.NotifyVoicePlayback(ai, sample);
                 if (shouldDestroyAfterPlay)
                 {
                     SkinwalkerModPersistent.Instance.ScheduleDestroyAfterPlayback(sample);

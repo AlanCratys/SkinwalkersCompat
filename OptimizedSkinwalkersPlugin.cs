@@ -30,6 +30,7 @@
 
             SkinwalkerConfig.InitConfig(Config);
             MaskedCosmeticMimicry.Install();
+            MaskedPresentation.Install();
 
             if (SkinwalkerConfig.VoiceLineFrequency.Value <= 0f)
             {
@@ -51,6 +52,7 @@
             MemoryVoiceCapture.Uninstall();
             DiagnosticWavGuard.Uninstall();
             MaskedCosmeticMimicry.Uninstall();
+            MaskedPresentation.Uninstall();
         }
 
         private void SetDissonanceLogLevel()

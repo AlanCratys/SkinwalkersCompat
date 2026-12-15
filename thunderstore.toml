@@ -4,8 +4,8 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "ALAN_TEAM"
 name = "SkinwalkersCompat"
-versionNumber = "2.3.0"
-description = "Monsters mimic your friends' voices in Lethal Company V81 - clear 48kHz Opus synced voices, zero-disk memory capture, loudness balancing, Masked player cosmetic/suit mimicry, local fallback, and modded enemy filters."
+versionNumber = "2.3.1"
+description = "Monsters mimic friends' voices in Lethal Company V81 - clear 48kHz Opus sync, zero-disk capture, loudness balancing, Masked names/cosmetics/head-scale mimicry, local fallback, and filters."
 websiteUrl = "https://github.com/AlanCratys/SkinwalkersCompat"
 containsNsfwContent = false
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.1
+- **Realistic Masked Master Switch (`Enable Realistic Masked`, default `false`) & Three Sub-Switches (all default `true` when enabled)**:
+  - Added `Enable Realistic Masked` as a single client-side master toggle (default `false` so fresh installs stay vanilla-safe). Turning it `true` automatically enables all three sub-features below, each individually toggleable:
+    1. **Cosmetics & Suit Mimicry** (`Masked Mimic Player Cosmetics` & `Masked Match Player Suit`, default `true`): mirrors crewmates' `MoreCompany` / third-party bone-attached cosmetics and `More_Suits` outfits on both natural and converted Masked enemies.
+    2. **Overhead Player Names** (`Show Player Name Above Masked`, default `true`): displays the mapped crewmate's name above each Masked enemy with `24m` range and line-of-sight occlusion, automatic clearance above tall hats/ears, and rich-text sanitization (local-only; never added to `masked.meshRenderers`).
+    3. **Talking Heads Compatibility** (`Masked Voice Head Scale`, default `true`): activates **only when `BomBom-TalkingHeads` is installed** (automatically inactive when absent), mirroring its live `ScaleSpeed` and `AmplitudeMultiplier` via soft reflection to smoothly scale and restore the Masked `spine.004` head bone during mimicked voice playback while preserving Animator/other-mod baseline transforms.
+  - 新增 **拟真假人总开关（`Enable Realistic Masked`，默认 `false`）** 与三级子开关（开启总开关后三项默认全开）：① 服饰与宇航服模仿（兼容 `MoreCompany`、`More_Suits` 及第三方挂件）、② 头顶玩家名字（仅本机可见，支持 24m 距离与视线遮挡防隔墙透视）、③ 兼容 `Talking Heads` 说话头部缩放（仅在安装 `BomBom-TalkingHeads` 时自动同步速率与倍率生效，未安装时静默不生效）。
+- Updated `README.md` with a dedicated Realistic Masked showcase section, in-game screenshots, and refreshed bilingual configuration tables.
+
 ## 2.3.0
 - **48 kHz Native Opus Synced Voice (Unified Protocol v3)**:
   - Upgraded synced voice transmission to leverage Lethal Company's built-in native `opus.dll` (`48 kHz`, default `48 kbps` VOIP), delivering crisp wideband mimicked voices at **5–11× smaller network payloads** than lossless PCM.

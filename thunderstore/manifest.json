@@ -1,8 +1,8 @@
 {
   "name": "SkinwalkersCompat",
-  "version_number": "2.3.0",
+  "version_number": "2.3.1",
   "website_url": "https://github.com/AlanCratys/SkinwalkersCompat",
-  "description": "Monsters mimic your friends' voices in Lethal Company V81 - clear 48kHz Opus synced voices, zero-disk memory capture, loudness balancing, Masked player cosmetic/suit mimicry, local fallback, and modded enemy filters.",
+  "description": "Monsters mimic friends' voices in Lethal Company V81 - clear 48kHz Opus sync, zero-disk capture, loudness balancing, Masked names/cosmetics/head-scale mimicry, local fallback, and filters.",
   "dependencies": [
     "BepInEx-BepInExPack-5.4.2100"
   ]

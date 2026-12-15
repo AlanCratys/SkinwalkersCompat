@@ -697,6 +697,7 @@
                 }
 
                 ai.creatureVoice.PlayOneShot(clip);
+                MaskedPresentation.NotifyVoicePlayback(ai, clip);
                 SkinwalkerModPersistent.Instance?.ScheduleDestroyAfterPlayback(clip);
                 SkinwalkerLogger.Log($"Synced voice received & played: enemy={ai.name} codec={encoded.Codec} rate={encoded.SampleRate} samples={encoded.SampleCount} bytes={encoded.Data?.Length ?? 0}");
             }

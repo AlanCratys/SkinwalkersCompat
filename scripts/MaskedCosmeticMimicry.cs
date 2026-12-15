@@ -188,7 +188,9 @@ namespace SkinwalkersCompat
 
         private static bool IsEnabled()
         {
-            return SkinwalkerConfig.MaskedMimicPlayerCosmetics != null &&
+            return SkinwalkerConfig.EnableRealisticMasked != null &&
+                   SkinwalkerConfig.EnableRealisticMasked.Value &&
+                   SkinwalkerConfig.MaskedMimicPlayerCosmetics != null &&
                    SkinwalkerConfig.MaskedMimicPlayerCosmetics.Value;
         }
 
@@ -202,7 +204,7 @@ namespace SkinwalkersCompat
             return controller;
         }
 
-        private static bool GetMaskedEnemyEnabled(MaskedPlayerEnemy masked)
+        internal static bool GetMaskedEnemyEnabled(MaskedPlayerEnemy masked)
         {
             if (masked == null)
             {
