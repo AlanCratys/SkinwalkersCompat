@@ -32,10 +32,10 @@
             string chineseName = GetChineseNameForType(type);
             if (!string.IsNullOrEmpty(chineseName))
             {
-                return $"Allow {englishName} ({chineseName}) to mimic player voices.\n允许「{chineseName}」模仿玩家语音。";
+                return $"Allow {englishName} ({chineseName}) to mimic player voices.\n[中文] 开启后允许「{chineseName}」模仿玩家语音，关闭后禁用该怪物模仿（联机同步时跟随房主配置，客机关闭 Sync With Host 时使用本机配置）。";
             }
 
-            return $"Allow {englishName} to mimic player voices.\n允许 {englishName} 模仿玩家语音。";
+            return $"Allow {englishName} to mimic player voices.\n[中文] 开启后允许 {englishName} 模仿玩家语音，关闭后禁用该怪物模仿（联机同步时跟随房主配置，客机关闭 Sync With Host 时使用本机配置）。";
         }
 
         private static string GetChineseNameForType(Type type)

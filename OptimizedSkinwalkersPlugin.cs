@@ -29,15 +29,17 @@
             SkinwalkerLogger.Log($"{PluginInfo.PLUGIN_NAME} STARTING UP v{PluginInfo.PLUGIN_VERSION}");
 
             SkinwalkerConfig.InitConfig(Config);
+            MaskedCosmeticMimicry.Install();
 
             if (SkinwalkerConfig.VoiceLineFrequency.Value <= 0f)
             {
-                SkinwalkerLogger.LogWarning("VoiceLineFrequency set to <= 0. Aborting mod initialization");
+                SkinwalkerLogger.LogWarning("VoiceLineFrequency set to <= 0. Skipping voice mimicry initialization (Masked cosmetic mimicry remains governed by its own toggle).");
                 return;
             }
 
-            CreateSkinwalkerModPersistent();
+            MemoryVoiceCapture.Install();
             DiagnosticWavGuard.Install();
+            CreateSkinwalkerModPersistent();
             SetDissonanceLogLevel();
 
             SceneManager.sceneLoaded += SkinwalkerNetworkManagerHandler.OnSceneLoaded;
@@ -46,7 +48,9 @@
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= SkinwalkerNetworkManagerHandler.OnSceneLoaded;
+            MemoryVoiceCapture.Uninstall();
             DiagnosticWavGuard.Uninstall();
+            MaskedCosmeticMimicry.Uninstall();
         }
 
         private void SetDissonanceLogLevel()

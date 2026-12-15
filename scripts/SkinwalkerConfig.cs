@@ -11,6 +11,7 @@ namespace SkinwalkersCompat
         public const int CUSTOM_SOUND_FREQUENCY_MAX = 100;
         public const float DEFAULT_VOICE_FREQUENCY = 1f;
         public const bool DEFAULT_SYNC_VOICE_PLAYBACK = true;
+        public const bool DEFAULT_SYNC_WITH_HOST = true;
         public const bool DEFAULT_INSIDE_ENEMIES = true;
         public const bool DEFAULT_OUTSIDE_ENEMIES = true;
         public const bool DEFAULT_DAYTIME_ENEMIES = false;
@@ -19,9 +20,18 @@ namespace SkinwalkersCompat
 
         private const string EXTRA_SETTINGS = "Extra Settings";
         private const string MONSTER_VOICES = "Monster Voices";
+        private const string MASKED_MIMICRY = "Masked Mimicry";
 
         public static ConfigEntry<float> VoiceLineFrequency;
         public static ConfigEntry<bool> SyncVoicePlayback;
+        public static ConfigEntry<bool> SyncWithHost;
+        public static ConfigEntry<int> SyncAudioSampleRate;
+        public static ConfigEntry<bool> InMemoryVoiceCapture;
+        public static ConfigEntry<bool> NormalizeRecordedVoices;
+        public static ConfigEntry<bool> UseOpusSyncCodec;
+        public static ConfigEntry<int> SyncOpusBitrate;
+        public static ConfigEntry<bool> MaskedMimicPlayerCosmetics;
+        public static ConfigEntry<bool> MaskedMimicMatchSuit;
         public static ConfigEntry<bool> KeepFilesBetweenSessions;
         public static ConfigEntry<float> TimeForFileCaching;
         public static ConfigEntry<bool> AddCustomFiles;
@@ -41,6 +51,7 @@ namespace SkinwalkersCompat
             BuildEnemyEntries(GetAllEnemyTypes());
 
             GenerateVoiceLineConfig(configFile);
+            GenerateMaskedMimicryConfig(configFile);
             GenerateMonsterVoicesConfig(configFile);
             GenerateModdedMonsterConfig(configFile);
             GenerateExtraConfig(configFile);
@@ -54,16 +65,83 @@ namespace SkinwalkersCompat
                                                 $"{DEFAULT_VOICE_FREQUENCY} is the default, and voice lines will occur every {SkinwalkerBehaviour.PLAY_INTERVAL_MIN} to {SkinwalkerBehaviour.PLAY_INTERVAL_MAX} seconds per enemy." +
                                                 $"\nSetting this to 2 means they will occur twice as often, 0.5 means half as often, etc." +
                                                 $"\nSetting this to 0 disables the mod." +
-                                                $"\n[中文] 默认值为 {DEFAULT_VOICE_FREQUENCY}，每只怪物每 {SkinwalkerBehaviour.PLAY_INTERVAL_MIN}~{SkinwalkerBehaviour.PLAY_INTERVAL_MAX} 秒模仿一次语音；设为 2 频率翻倍，0.5 减半，0 禁用。");
+                                                $"\n[中文] 怪物模仿语音频率（默认 {DEFAULT_VOICE_FREQUENCY}，每只怪物每 {SkinwalkerBehaviour.PLAY_INTERVAL_MIN}~{SkinwalkerBehaviour.PLAY_INTERVAL_MAX} 秒触发一次）：设为 2 频率翻倍，0.5 减半，0 禁用语音模仿（改为 0 或从 0 恢复需重启游戏生效；联机同步时跟随房主，关闭 Sync With Host 或离线时使用本机值）。");
             SkinwalkerLogger.Log($"VoiceLineFrequency; VALUE LOADED FROM CONFIG: {VoiceLineFrequency.Value}");
 
             SyncVoicePlayback = configFile.Bind("Voice Settings",
                                                 "Sync Voice Playback",
                                                 DEFAULT_SYNC_VOICE_PLAYBACK,
-                                                "When enabled by the host, all clients running SkinwalkersCompat hear the exact same mimicked voice clip from the same monster at the same time (compressed 12kHz IMA ADPCM over Netcode)." +
+                                                "When enabled by the host, all clients running SkinwalkersCompat hear the exact same mimicked voice clip from the same monster at the same time (v3 protocol: prefers 48kHz Opus compression with automatic lossless Delta-PCM fallback, and backward compatibility with v2 clients)." +
                                                 "\nIf the host does not have SkinwalkersCompat installed (or sets this to false), clients automatically fall back to client-side local playback." +
-                                                "\n[中文] 房主启用后，所有安装 SkinwalkersCompat 的玩家会在同一时刻听到同一只怪物说出完全相同的语音（12kHz IMA ADPCM 轻量压缩同步）；若房主未装本 Mod 或关闭此项，客机自动回退为纯客户端本地播放。");
+                                                "\n[中文] 房主语音同步广播开关（仅房主生效，默认 true）：开启后，所有开启同步的客机会在同一时刻听到同一只怪物说出完全相同的拟声（v3 协议优先使用 48kHz Opus 压缩传输，关闭或不可用时自动回退无损 Delta-PCM，并兼容已发布的 v2 客户端）；关闭后（或房主未安装本 Mod 时），客机自动回退为各自本地播放。");
             SkinwalkerLogger.Log($"SyncVoicePlayback; VALUE LOADED FROM CONFIG: {SyncVoicePlayback.Value}");
+
+            SyncWithHost = configFile.Bind("Voice Settings",
+                                           "Sync With Host",
+                                           DEFAULT_SYNC_WITH_HOST,
+                                           "Client-side option (default true; affects only this client). When enabled and the host has 'Sync Voice Playback' enabled, this client receives host voice/monster settings, uploads recorded clips, and plays host-synced monster voices (automatically falls back to local playback if host disables sync or does not have this mod)." +
+                                           "\nWhen set to false, this client stays in local-only mode: keeps local frequency and monster settings, ignores host config and synced voice broadcasts, and does not upload recordings. Does not affect other players." +
+                                           "\n[中文] 客机同步房主开关（仅影响本机客户端，默认 true）：开启时若房主也启用了 Sync Voice Playback，则同步房主频率与怪物配置、上传本机录音并收听房主同步拟声（房主关闭或未安装本 Mod 时自动回退为本地播放）；关闭时强制保持纯本地拟声，保留本机频率与怪物配置，退出同步语音上传与播放，且不会因收到房主配置而重新启用，不影响房内其他玩家。修改后即时生效或下次进房生效。");
+            SkinwalkerLogger.Log($"SyncWithHost; VALUE LOADED FROM CONFIG: {SyncWithHost.Value}");
+
+            SyncAudioSampleRate = configFile.Bind("Voice Settings",
+                                                  "Sync Audio Sample Rate",
+                                                  VoiceAudioCodec.DEFAULT_HQ_SAMPLE_RATE,
+                                                  new ConfigDescription(
+                                                      "Sample rate (Hz) used for v3 lossless Delta-PCM fallback voice transmission (24000 recommended; up to 48000 for original microphone bandwidth).\n[中文] v3 无损 Delta-PCM 回退采样率（Hz，范围 16000~48000，默认 24000 清晰宽带，最高 48000 原音质；在关闭 Opus 或缺少 opus.dll 时生效）。",
+                                                      new AcceptableValueRange<int>(16000, 48000)));
+            SkinwalkerLogger.Log($"SyncAudioSampleRate; VALUE LOADED FROM CONFIG: {SyncAudioSampleRate.Value}");
+
+            InMemoryVoiceCapture = configFile.Bind("Voice Settings",
+                                                   "In-Memory Voice Capture",
+                                                   true,
+                                                   "Client-side option (default true). Captures decoded teammate voices directly in memory from Dissonance playback without writing temporary .wav files to Dissonance_Diagnostics." +
+                                                   "\nAutomatically falls back to legacy disk WAV capture if disabled or if 'Keep Files Between Sessions' is enabled." +
+                                                   "\n[中文] 内存直采队友语音（仅本地，默认 true）：直接从 Dissonance 播放管线在内存中截取队友语音，免去 Dissonance_Diagnostics 临时 .wav 磁盘读写与句柄占用；关闭或开启“Keep Files Between Sessions”时自动回退为旧版磁盘录音模式。");
+            SkinwalkerLogger.Log($"InMemoryVoiceCapture; VALUE LOADED FROM CONFIG: {InMemoryVoiceCapture.Value}");
+
+            NormalizeRecordedVoices = configFile.Bind("Voice Settings",
+                                                      "Normalize Recorded Voices",
+                                                      true,
+                                                      "Client-side option (default true). Applies lightweight 85 Hz high-pass rumble removal, active-speech RMS loudness normalization, and soft-clip limiting to recorded voices for clearer, more consistent monster mimicry." +
+                                                      "\nDoes not modify files inside Custom_Sounds." +
+                                                      "\n[中文] 录音样本响度归一与去喷麦（仅本地，默认 true）：对录制的队友语音执行轻量 85 Hz 高通去低频喷麦、有效人声 RMS 响度归一与软限幅防破音，让怪物模仿音量更稳定清晰（不影响 Custom_Sounds 自定义音效）。");
+            SkinwalkerLogger.Log($"NormalizeRecordedVoices; VALUE LOADED FROM CONFIG: {NormalizeRecordedVoices.Value}");
+
+            UseOpusSyncCodec = configFile.Bind("Voice Settings",
+                                               "Use Opus Sync Codec",
+                                               true,
+                                               "When enabled (default true), v3 peers compress synced 48 kHz voice clips using the game's built-in Opus codec (~5-11x smaller network packets than lossless Delta-PCM)." +
+                                               "\nAutomatically falls back to v3 lossless Delta-PCM if disabled or if native opus.dll is unavailable." +
+                                               "\n[中文] 启用内置 Opus 联机同步编码（默认 true）：开启后，v3 协议端之间使用游戏内置 Opus 编码压缩 48 kHz 同步语音，联机包体积可缩小约 5~11 倍并保持清晰宽带音质；关闭或缺少原生 opus.dll 时自动回退为 v3 无损 Delta-PCM。");
+            SkinwalkerLogger.Log($"UseOpusSyncCodec; VALUE LOADED FROM CONFIG: {UseOpusSyncCodec.Value}");
+
+            SyncOpusBitrate = configFile.Bind("Voice Settings",
+                                              "Sync Opus Bitrate",
+                                              VoiceAudioCodec.DEFAULT_OPUS_BITRATE,
+                                              new ConfigDescription(
+                                                  "Target Opus bitrate in bps for v3 synced voice clips (default 48000 = 48 kbps crisp wideband voice; range 16000-96000).\n[中文] v3 Opus 同步语音目标码率（bps，范围 16000~96000，默认 48000 即 48 kbps 清晰宽带人声；越高细节越足、带宽占用略增，仅在 Use Opus Sync Codec 开启时生效）。",
+                                                  new AcceptableValueRange<int>(OpusNativeCodec.MIN_BITRATE, OpusNativeCodec.MAX_BITRATE)));
+            SkinwalkerLogger.Log($"SyncOpusBitrate; VALUE LOADED FROM CONFIG: {SyncOpusBitrate.Value}");
+        }
+
+        private static void GenerateMaskedMimicryConfig(ConfigFile configFile)
+        {
+            MaskedMimicPlayerCosmetics = configFile.Bind(
+                MASKED_MIMICRY,
+                "Masked Mimic Player Cosmetics",
+                true,
+                "When enabled, both naturally spawned and player-converted Masked enemies mimic a real connected player's cosmetics (compatible with MoreCompany, MoreCompanyCosmetics, and third-party bone-attached cosmetic mods)." +
+                "\n[中文] 假人模仿玩家妆容（仅客户端视觉，默认 true）：开启后，自然生成与玩家转化产生的假人（Masked）都会模仿房内真实玩家的装饰妆容（兼容 MoreCompany 及第三方骨骼挂件装饰 Mod）；关闭后恢复原版或其他 Mod 默认外观，对后续生成的假人生效。");
+            SkinwalkerLogger.Log($"MaskedMimicPlayerCosmetics; VALUE LOADED FROM CONFIG: {MaskedMimicPlayerCosmetics.Value}");
+
+            MaskedMimicMatchSuit = configFile.Bind(
+                MASKED_MIMICRY,
+                "Masked Match Player Suit",
+                true,
+                "When 'Masked Mimic Player Cosmetics' is enabled, naturally spawned Masked enemies also wear the mimicked player's suit (compatible with More_Suits). Set to false if you prefer MaskFixes/vanilla random suits." +
+                "\n[中文] 假人同步模仿玩家宇航服（仅在 Masked Mimic Player Cosmetics 开启时生效，默认 true）：开启后自然生成的假人会穿上所模仿玩家的宇航服（兼容 More_Suits）；关闭后保留原版或 MaskFixes 的随机宇航服。");
+            SkinwalkerLogger.Log($"MaskedMimicMatchSuit; VALUE LOADED FROM CONFIG: {MaskedMimicMatchSuit.Value}");
         }
 
         private static void GenerateMonsterVoicesConfig(ConfigFile configFile)
@@ -76,11 +154,11 @@ namespace SkinwalkersCompat
 
         private static void GenerateModdedMonsterConfig(ConfigFile configFile)
         {
-            InsideModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Inside)", DEFAULT_INSIDE_ENEMIES, "Allow modded indoor enemies to mimic player voices.\n[中文] 允许室内模组怪物模仿玩家语音。");
-            OutsideModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Outside)", DEFAULT_OUTSIDE_ENEMIES, "Allow modded outdoor enemies to mimic player voices.\n[中文] 允许室外模组怪物模仿玩家语音。");
-            DayTimeModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Day Time)", DEFAULT_DAYTIME_ENEMIES, "Allow modded daytime enemies to mimic player voices.\n[中文] 允许白天模组怪物模仿玩家语音。");
-            NightTimeModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Night Time)", DEFAULT_NIGHTTIME_ENEMIES, "Allow modded nighttime enemies to mimic player voices.\n[中文] 允许夜晚模组怪物模仿玩家语音。");
-            UnspecifiedModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Unspecified)", DEFAULT_UNSPECIFIED_ENEMIES, "Allow modded enemies without a category to mimic player voices.\n[中文] 允许未分类的模组怪物模仿玩家语音。");
+            InsideModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Inside)", DEFAULT_INSIDE_ENEMIES, "Allow modded indoor enemies to mimic player voices.\n[中文] 开启后允许室内模组怪物模仿玩家语音，关闭后禁止（受黑白名单覆盖；联机同步时跟随房主）。");
+            OutsideModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Outside)", DEFAULT_OUTSIDE_ENEMIES, "Allow modded outdoor enemies to mimic player voices.\n[中文] 开启后允许室外模组怪物模仿玩家语音，关闭后禁止（受黑白名单覆盖；联机同步时跟随房主）。");
+            DayTimeModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Day Time)", DEFAULT_DAYTIME_ENEMIES, "Allow modded daytime enemies to mimic player voices.\n[中文] 开启后允许白天模组怪物模仿玩家语音，关闭后禁止（受黑白名单覆盖；联机同步时跟随房主）。");
+            NightTimeModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Night Time)", DEFAULT_NIGHTTIME_ENEMIES, "Allow modded nighttime enemies to mimic player voices.\n[中文] 开启后允许夜晚模组怪物模仿玩家语音，关闭后禁止（受黑白名单覆盖；联机同步时跟随房主）。");
+            UnspecifiedModdedEnemies = configFile.Bind(MONSTER_VOICES, "Modded Enemies (Unspecified)", DEFAULT_UNSPECIFIED_ENEMIES, "Allow modded enemies without a category to mimic player voices.\n[中文] 开启后允许未分类的模组怪物模仿玩家语音，关闭后禁止（受黑白名单覆盖；联机同步时跟随房主）。");
 
             ModdedEnemiesWhitelist = configFile.Bind(
                 MONSTER_VOICES,
@@ -90,7 +168,7 @@ namespace SkinwalkersCompat
                 "\nMatches EnemyType.enemyName, EnemyAI class name, or full type name (case-insensitive)." +
                 "\nExample: Rolling Giant, RollingGiantAI, Shy Guy" +
                 "\nTip: Spawned modded enemies are logged once in LogOutput.log with their exact enemyName and type name." +
-                "\n[中文] 模组怪物白名单（英文逗号分隔），强制启用模仿语音（优先于上方分类开关）。支持 enemyName 或 EnemyAI 类名。");
+                "\n[中文] 模组怪物白名单（英文逗号分隔，留空不启用）：强制允许列表中怪物模仿语音（优先于上方分类开关，低于黑名单；支持 enemyName、EnemyAI 类名或完整类型名，联机同步时跟随房主）。");
 
             ModdedEnemiesBlacklist = configFile.Bind(
                 MONSTER_VOICES,
@@ -99,7 +177,7 @@ namespace SkinwalkersCompat
                 "Optional comma-separated list of enemy names to ALWAYS disable (takes priority over both Whitelist and category toggles)." +
                 "\nMatches EnemyType.enemyName, EnemyAI class name, or full type name (case-insensitive)." +
                 "\nExample: Rolling Giant, RollingGiantAI" +
-                "\n[中文] 怪物黑名单（英文逗号分隔），强制禁用模仿语音（优先级高于白名单与分类开关）。支持 enemyName 或 EnemyAI 类名。");
+                "\n[中文] 怪物黑名单（英文逗号分隔，留空不启用）：强制禁止列表中怪物模仿语音（优先级高于白名单与分类开关；支持 enemyName、EnemyAI 类名或完整类型名，联机同步时跟随房主）。");
         }
 
         public static HashSet<string> ParseEnemyNameList(string raw)
@@ -150,7 +228,7 @@ namespace SkinwalkersCompat
                                                         "Keep Files Between Sessions",
                                                         false,
                                                         "If set to true, the content of Dissonance_Diagnostics won't be deleted on boot, keeping remaining sound files from previous sessions." +
-                                                        "\n[中文] 设为 true 时启动/退出游戏不会清空 Dissonance_Diagnostics 目录，保留上一局剩余录音。");
+                                                        "\n[中文] 跨局保留临时录音文件（仅本地，默认 false）：开启后启动与退出游戏时不会清空 Dissonance_Diagnostics 目录，保留上一局剩余录音；关闭后自动清理旧录音。");
             SkinwalkerLogger.Log($"KeepFilesBetweenSessions; VALUE LOADED FROM CONFIG: {KeepFilesBetweenSessions.Value}");
 
             TimeForFileCaching = configFile.Bind(EXTRA_SETTINGS,
@@ -159,7 +237,7 @@ namespace SkinwalkersCompat
                                                     "Dictates the interval (in seconds) at which we collect player recordings. Once recordings are collected, they're immediately deleted." +
                                                     "\nA higher number would increase the likelyhood of clips remaining for future sessions." +
                                                     $"\nValues under the default {DEFAULT_FOLDER_SCAN_INTERVAL} seconds will be ignored." +
-                                                    $"\n[中文] 扫描并缓存玩家录音的间隔（秒，最低 {DEFAULT_FOLDER_SCAN_INTERVAL} 秒）；缓存入内存后会立即删除本地临时文件。");
+                                                    $"\n[中文] 扫描并缓存玩家录音的间隔（秒，仅本地，最低 {DEFAULT_FOLDER_SCAN_INTERVAL} 秒，低于此值会被忽略）：缓存入内存后立即删除临时文件，修改后重启游戏生效。");
             SkinwalkerLogger.Log($"TimeForFileCaching; VALUE LOADED FROM CONFIG: {TimeForFileCaching.Value}");
 
             AddCustomFiles = configFile.Bind(EXTRA_SETTINGS,
@@ -168,7 +246,7 @@ namespace SkinwalkersCompat
                                             "If set to true, will create a folder Custom_Sounds in which you can put your own audio files." +
                                             "\nNote that other players won't be able to hear these sounds, only you, therefore the folder content should be shared between players." +
                                             "\nUnlike the recorded voice lines, these files won't be deleted." +
-                                            "\n[中文] 设为 true 时会在游戏目录生成 Custom_Sounds 文件夹，可放入自定义 .wav 音效（仅本地可听，不会被自动删除）。");
+                                            "\n[中文] 启用自定义音效文件夹（仅本地，默认 false）：开启后在游戏根目录创建 Custom_Sounds 文件夹以加载自定义 .wav 音效（仅自己能听见，不会被自动删除）；关闭后不加载自定义音效，修改后重启游戏生效。");
             SkinwalkerLogger.Log($"AddCustomFiles; VALUE LOADED FROM CONFIG: {AddCustomFiles.Value}");
 
             CustomSoundFrequency = configFile.Bind(EXTRA_SETTINGS,
@@ -177,7 +255,7 @@ namespace SkinwalkersCompat
                                                     $"Value between {CUSTOM_SOUND_FREQUENCY_MIN} and {CUSTOM_SOUND_FREQUENCY_MAX}. Dictates the frequency at which to play custom sounds vs recorded lines." +
                                                     $"\nIf set to {CUSTOM_SOUND_FREQUENCY_MIN}, only the recorded lines will play, deactivating the previous option." +
                                                     $"\nIf set to {CUSTOM_SOUND_FREQUENCY_MAX}, only the custom sounds will play, disabling the voice line recording." +
-                                                    $"\n[中文] 自定义音效与玩家录音的播放占比（{CUSTOM_SOUND_FREQUENCY_MIN}~{CUSTOM_SOUND_FREQUENCY_MAX}）：0 仅播玩家录音，100 仅播自定义音效。");
+                                                    $"\n[中文] 自定义音效播放占比（{CUSTOM_SOUND_FREQUENCY_MIN}~{CUSTOM_SOUND_FREQUENCY_MAX}，默认 50，仅在 Add custom sounds 开启时生效）：0 仅播放玩家录音，100 仅播放自定义音效并禁用录音（切换为 100 或从 100 恢复需重启游戏生效）。");
             SkinwalkerLogger.Log($"CustomSoundFrequency; VALUE LOADED FROM CONFIG: {CustomSoundFrequency.Value}");
         }
 

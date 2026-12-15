@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.3.0
+- **48 kHz Native Opus Synced Voice (Unified Protocol v3)**:
+  - Upgraded synced voice transmission to leverage Lethal Company's built-in native `opus.dll` (`48 kHz`, default `48 kbps` VOIP), delivering crisp wideband mimicked voices at **5–11× smaller network payloads** than lossless PCM.
+  - Automatically falls back to v3 lossless 16-bit Delta-PCM / μ-law if `Use Opus Sync Codec` is disabled or native `opus.dll` is unavailable, while maintaining full backward compatibility with v2.2.0 clients (`12 kHz` ADPCM).
+  - 新增统一 v3 语音同步协议：默认调用游戏内置 `opus.dll` 以 48 kHz / 48 kbps 压缩同步人声（包体缩小约 5~11 倍、清晰不闷），关闭或缺少原生库时自动无损回退，并兼容 v2.2.0 队友。
+- **Zero-Disk In-Memory Voice Capture (`In-Memory Voice Capture`, default `true`)**:
+  - Hooks Dissonance `SamplePlaybackComponent.Filter` directly in memory using bounded audio-thread-safe buffers (16 concurrent speakers, 6.5s auto-segmenting for open mics, 3s idle flush, lobby-generation isolation), eliminating temporary `Dissonance_Diagnostics/*.wav` disk writes and file-lock churn.
+  - Automatically falls back to legacy WAV capture + `DiagnosticWavGuard` if disabled or when `Keep Files Between Sessions = true`.
+  - 新增内存直采队友语音：不再反复向硬盘读写/删除临时 `.wav`，告别卡顿与文件占用报错；关闭或开启跨局保留录音时自动回退旧模式。
+- **Sample-Level Voice Clarity & Loudness Normalization (`Normalize Recorded Voices`, default `true`)**:
+  - Applies lightweight 85 Hz high-pass DC/rumble removal, silence trimming, active-speech RMS loudness balancing, smooth `tanh` soft-clipping, and anti-click edge fades to recorded voices (leaves `Custom_Sounds` unmodified).
+  - 新增录音样本去喷麦与响度平衡：自动压制低频轰鸣、统一音量并柔和防破音，让怪物模仿更自然清晰。
+- **Masked Enemy Cosmetic & Suit Mimicry (`[Masked Mimicry]`)**:
+  - Naturally spawned and player-converted Masked enemies now mimic connected crewmates' cosmetics (`MoreCompany`, `MoreCompanyCosmetics`, and generic bone-attached cosmetic mods) and suits (`More_Suits`), toggled via `Masked Mimic Player Cosmetics` and `Masked Match Player Suit`.
+  - 新增假人模仿玩家妆容与宇航服：自然生成与玩家转化的假人均可偷穿真实队友的装扮与宇航服。
+- **Client Sync Opt-Out (`Sync With Host`, default `true`) & Full Bilingual Configs**:
+  - Clients can now opt out of host config/voice sync at any time without affecting other players in the lobby.
+  - Completed native Simplified Chinese + English descriptions across all settings and all 32 V81 vanilla creatures.
+  - 新增客机独立同步开关 `Sync With Host`，全量配置补齐简体中文与英文说明。
+
 ## 2.2.0
 - Added **Hybrid Host-Synced Voice Playback with Pure-Client Fallback** (`Sync Voice Playback`, default `true`):
   - When both host and clients have `SkinwalkersCompat` (and host keeps `Sync Voice Playback = true`), the host drives monster voice mimic timing and broadcasts compressed **12 kHz mono 4-bit IMA ADPCM** clips (`<= 36 KB`, silence-trimmed, 6s cap) via Netcode `CustomMessagingManager` so all nearby players hear the exact same mimicked voice from the same monster at the exact same moment.

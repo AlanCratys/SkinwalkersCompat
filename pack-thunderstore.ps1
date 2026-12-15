@@ -62,6 +62,15 @@ Copy-Item $readmePath (Join-Path $stageDir "README.md")
 Copy-Item $changelogPath (Join-Path $stageDir "CHANGELOG.md")
 Copy-Item $licensePath (Join-Path $stageDir "LICENSE")
 Copy-Item $dllPath (Join-Path $pluginDir "ALAN_TEAM.SkinwalkersCompat.dll")
+Copy-Item (Join-Path $root 'NOTICE.md') $stageDir
+$source = Join-Path $stageDir 'Source'
+New-Item -ItemType Directory -Path (Join-Path $source 'scripts') -Force | Out-Null
+Get-ChildItem (Join-Path $root 'scripts') -File -Filter '*.cs' | Copy-Item -Destination (Join-Path $source 'scripts')
+foreach ($file in 'OptimizedSkinwalkersPlugin.cs','OptimizedSkinwalkers.csproj','NuGet.Config','thunderstore.toml','pack-thunderstore.ps1','NOTICE.md','LICENSE','README.md','CHANGELOG.md') {
+    Copy-Item (Join-Path $root $file) $source
+}
+New-Item -ItemType Directory -Path (Join-Path $source 'thunderstore') -Force | Out-Null
+Copy-Item $manifestPath,$iconPath (Join-Path $source 'thunderstore')
 
 # 5. Create Zip archive with POSIX forward slashes (required by Thunderstore Linux validator)
 Add-Type -AssemblyName System.IO.Compression

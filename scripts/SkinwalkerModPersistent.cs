@@ -25,10 +25,15 @@
         private readonly HashSet<string> failedAudioPaths = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> loadedRecordedPaths = new(StringComparer.OrdinalIgnoreCase);
         private RoundManager roundManager;
+        private int recordingGeneration;
+        private DateTime discardBeforeUtc;
         private AudioClip pendingUploadClip;
 
         private bool isCleaningAudioCache;
         private bool recordingEnabled;
+        private bool activeInMemoryCapture;
+        private float nextStaleDrainTime;
+        private const float STALE_SESSION_DRAIN_INTERVAL = 2f;
 
         private string recordedAudioFolderPath;
         private string customAudioFolderPath;
@@ -46,6 +51,10 @@
 
         private bool IsVoiceRecordingEnabled => !(SkinwalkerConfig.AddCustomFiles.Value && SkinwalkerConfig.CustomSoundFrequency.Value >= SkinwalkerConfig.CUSTOM_SOUND_FREQUENCY_MAX);
         private bool AreCustomSoundsEnabled => SkinwalkerConfig.AddCustomFiles.Value && SkinwalkerConfig.CustomSoundFrequency.Value > SkinwalkerConfig.CUSTOM_SOUND_FREQUENCY_MIN;
+        private bool UseInMemoryCapture => IsVoiceRecordingEnabled &&
+                                           (SkinwalkerConfig.InMemoryVoiceCapture == null || SkinwalkerConfig.InMemoryVoiceCapture.Value) &&
+                                           !SkinwalkerConfig.KeepFilesBetweenSessions.Value &&
+                                           MemoryVoiceCapture.IsInstalled;
 
         private void Awake()
         {
@@ -79,21 +88,30 @@
 
         private void Update()
         {
-            if ((IsVoiceRecordingEnabled && !recordedFolderCreated) ||
+            bool useMemory = UseInMemoryCapture;
+
+            if ((!useMemory && IsVoiceRecordingEnabled && !recordedFolderCreated) ||
                 (AreCustomSoundsEnabled && !customFolderCreated))
             {
                 return;
             }
 
-            if (IsVoiceRecordingEnabled && !recordingEnabled)
+            if (IsVoiceRecordingEnabled && (!recordingEnabled || activeInMemoryCapture != useMemory))
             {
                 EnableRecording();
             }
 
-            if (IsVoiceRecordingEnabled && Time.realtimeSinceStartup > nextTimeToCheckFolder)
+            if (IsVoiceRecordingEnabled && StartOfRound.Instance != null)
             {
-                nextTimeToCheckFolder = Time.realtimeSinceStartup + folderScanRate;
-                ScanThenCacheWavFiles(recordedAudioFolderPath, cachedRecordedAudio, true);
+                if (activeInMemoryCapture)
+                {
+                    DrainMemoryVoiceCaptures();
+                }
+                else if (Time.realtimeSinceStartup > nextTimeToCheckFolder)
+                {
+                    nextTimeToCheckFolder = Time.realtimeSinceStartup + folderScanRate;
+                    ScanThenCacheWavFiles(recordedAudioFolderPath, cachedRecordedAudio, true);
+                }
             }
 
             if (pendingUploadClip != null)
@@ -113,6 +131,15 @@
 
             HandleRoundManagerState();
             HandleSkinwalkerBehaviour();
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                DisableRecording();
+                Instance = null;
+            }
         }
 
         private void OnApplicationQuit()
@@ -194,7 +221,23 @@
         {
             if (IsVoiceRecordingEnabled)
             {
-                if (!Directory.Exists(recordedAudioFolderPath))
+                if (UseInMemoryCapture)
+                {
+                    // Clean up leftover legacy diagnostic WAVs on startup without creating Dissonance_Diagnostics.
+                    if (!SkinwalkerConfig.KeepFilesBetweenSessions.Value && Directory.Exists(recordedAudioFolderPath))
+                    {
+                        try
+                        {
+                            Directory.Delete(recordedAudioFolderPath, true);
+                        }
+                        catch (Exception ex)
+                        {
+                            SkinwalkerLogger.LogWarning($"Failed to clear previous recordings: {ex.Message}");
+                        }
+                    }
+                    recordedFolderCreated = true;
+                }
+                else if (!Directory.Exists(recordedAudioFolderPath))
                 {
                     Directory.CreateDirectory(recordedAudioFolderPath);
                 }
@@ -253,6 +296,44 @@
 
         private void EnableRecording()
         {
+            bool useMemory = UseInMemoryCapture;
+
+            if (useMemory)
+            {
+                if (DebugSettings.Instance != null)
+                {
+                    DebugSettings.Instance.EnablePlaybackDiagnostics = false;
+                    DebugSettings.Instance.RecordFinalAudio = false;
+                }
+
+                MemoryVoiceCapture.SetCapturing(true);
+                activeInMemoryCapture = true;
+                recordingEnabled = true;
+                SkinwalkerLogger.Log("Voice capture mode: In-Memory Dissonance playback hook (zero disk WAV writes).");
+                return;
+            }
+
+            MemoryVoiceCapture.SetCapturing(false);
+            activeInMemoryCapture = false;
+
+            if (!Directory.Exists(recordedAudioFolderPath))
+            {
+                try
+                {
+                    Directory.CreateDirectory(recordedAudioFolderPath);
+                    recordedFolderCreated = true;
+                }
+                catch (Exception ex)
+                {
+                    SkinwalkerLogger.LogWarning($"Failed to create {recordedAudioFolderPath}: {ex.Message}");
+                    return;
+                }
+            }
+            else
+            {
+                recordedFolderCreated = true;
+            }
+
             if (DebugSettings.Instance == null)
             {
                 return;
@@ -261,6 +342,74 @@
             DebugSettings.Instance.EnablePlaybackDiagnostics = true;
             DebugSettings.Instance.RecordFinalAudio = true;
             recordingEnabled = true;
+            SkinwalkerLogger.Log("Voice capture mode: Legacy Dissonance_Diagnostics disk WAV.");
+        }
+
+        private void DrainMemoryVoiceCaptures()
+        {
+            if (Time.realtimeSinceStartup >= nextStaleDrainTime)
+            {
+                nextStaleDrainTime = Time.realtimeSinceStartup + STALE_SESSION_DRAIN_INTERVAL;
+                MemoryVoiceCapture.DrainStaleSessions();
+            }
+
+            // Process at most 1 completed utterance per frame to avoid main-thread hitches.
+            if (!MemoryVoiceCapture.TryDequeue(out CapturedVoicePcm captured))
+            {
+                return;
+            }
+
+            if (captured.Generation != recordingGeneration || captured.Samples == null || captured.Samples.Length == 0)
+            {
+                return;
+            }
+
+            bool normalize = SkinwalkerConfig.NormalizeRecordedVoices == null || SkinwalkerConfig.NormalizeRecordedVoices.Value;
+            if (!VoiceAudioProcessor.TryProcessRecordedMono(captured.Samples, captured.SampleRate, normalize, out float[] processed) ||
+                processed == null ||
+                processed.Length == 0)
+            {
+                return;
+            }
+
+            AudioClip clip = AudioClip.Create("SkinwalkerMemVoice", processed.Length, 1, captured.SampleRate, false);
+            if (clip == null)
+            {
+                return;
+            }
+
+            if (!clip.SetData(processed, 0))
+            {
+                Destroy(clip);
+                return;
+            }
+
+            RegisterRecordedClip(clip);
+            SkinwalkerLogger.Log($"Captured in-memory voice clip (speaker={captured.SpeakerName}, rate={captured.SampleRate}, rawSamples={captured.Samples.Length}, processedSamples={processed.Length}, cacheCount={cachedRecordedAudio.Count})");
+        }
+
+        private void RegisterRecordedClip(AudioClip audioClip)
+        {
+            if (audioClip == null)
+            {
+                return;
+            }
+
+            cachedRecordedAudio.Add(audioClip);
+
+            if (SkinwalkerNetworkManager.Instance is { IsHostSession: false, IsHostSyncedPlaybackActive: true } netManager)
+            {
+                if (!netManager.TryUploadRecordedClipToHost(audioClip))
+                {
+                    pendingUploadClip = audioClip;
+                }
+                TrimSyncedClientFallbackCache();
+            }
+
+            if (!isCleaningAudioCache && cachedRecordedAudio.Count > MAX_CACHED_AUDIO)
+            {
+                StartCoroutine(CleanAudioCache());
+            }
         }
 
         private void ScanThenCacheWavFiles(string path, List<AudioClip> cacheList, bool deleteAfterCaching)
@@ -448,7 +597,14 @@
             SkinwalkerLogger.Log($"Modded enemy detected: enemyName='{enemyName}', type='{enemyType.Name}', fullName='{enemyType.FullName}' -> enabled={enabled} ({source})");
         }
 
-        private static bool TryCheckWavFileReady(string path, out long fileLength)
+        private enum WavReadiness
+        {
+            NotReady,
+            Ready,
+            Invalid,
+        }
+
+        private static WavReadiness CheckWavFileReadiness(string path, out long fileLength)
         {
             fileLength = 0;
             try
@@ -456,30 +612,154 @@
                 // Requesting FileShare.Read (without Write) fails with IOException if Dissonance still holds a write lock.
                 using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                 fileLength = stream.Length;
-                return fileLength > MIN_VALID_WAV_BYTES;
+                if (fileLength > MIN_VALID_WAV_BYTES && IsValidWavHeader(stream))
+                {
+                    return WavReadiness.Ready;
+                }
+
+                // Give recently written files a brief grace window before classifying them as permanently invalid.
+                DateTime lastWriteUtc = File.GetLastWriteTimeUtc(path);
+                if ((DateTime.UtcNow - lastWriteUtc).TotalSeconds < 2.0)
+                {
+                    return WavReadiness.NotReady;
+                }
+
+                return WavReadiness.Invalid;
             }
             catch (IOException)
             {
-                return false;
+                return WavReadiness.NotReady;
             }
             catch (UnauthorizedAccessException)
             {
+                return WavReadiness.NotReady;
+            }
+        }
+
+        private static bool IsValidWavHeader(FileStream stream)
+        {
+            if (stream.Length < MIN_VALID_WAV_BYTES)
+            {
                 return false;
             }
+
+            stream.Position = 0;
+            using BinaryReader reader = new BinaryReader(stream, System.Text.Encoding.ASCII, leaveOpen: true);
+
+            // RIFF....WAVE
+            uint riffTag = reader.ReadUInt32();
+            uint riffSize = reader.ReadUInt32();
+            uint waveTag = reader.ReadUInt32();
+            if (riffTag != 0x46464952u || waveTag != 0x45564157u || riffSize < 36u)
+            {
+                return false;
+            }
+
+            bool hasValidFmt = false;
+            bool hasNonEmptyData = false;
+            int chunksVisited = 0;
+
+            while (stream.Position + 8 <= stream.Length && chunksVisited < 32)
+            {
+                chunksVisited++;
+                uint chunkId = reader.ReadUInt32();
+                uint chunkSize = reader.ReadUInt32();
+                long chunkStart = stream.Position;
+
+                if (chunkSize > (ulong)(stream.Length - chunkStart))
+                {
+                    return false;
+                }
+
+                // "fmt "
+                if (chunkId == 0x20746D66u)
+                {
+                    if (chunkSize < 16u)
+                    {
+                        return false;
+                    }
+
+                    ushort audioFormat = reader.ReadUInt16();
+                    ushort channels = reader.ReadUInt16();
+                    uint sampleRate = reader.ReadUInt32();
+                    uint byteRate = reader.ReadUInt32();
+                    ushort blockAlign = reader.ReadUInt16();
+                    ushort bitsPerSample = reader.ReadUInt16();
+
+                    bool supportedFormat = audioFormat == 1 || audioFormat == 3 || audioFormat == 0xFFFE;
+                    if (!supportedFormat ||
+                        channels == 0 || channels > 8 ||
+                        sampleRate < 4000u || sampleRate > 192000u ||
+                        byteRate == 0u || blockAlign == 0 || bitsPerSample == 0)
+                    {
+                        return false;
+                    }
+
+                    hasValidFmt = true;
+                }
+                // "data"
+                else if (chunkId == 0x61746164u)
+                {
+                    if (chunkSize > 0u)
+                    {
+                        hasNonEmptyData = true;
+                    }
+                }
+
+                if (hasValidFmt && hasNonEmptyData)
+                {
+                    return true;
+                }
+
+                long nextPos = chunkStart + chunkSize + (chunkSize & 1u);
+                if (nextPos < chunkStart || nextPos > stream.Length)
+                {
+                    break;
+                }
+
+                stream.Position = nextPos;
+            }
+
+            return hasValidFmt && hasNonEmptyData;
         }
 
         private IEnumerator CacheWavFile(string[] paths, List<AudioClip> referencedList, bool deleteAfterCaching)
         {
+            int generation = recordingGeneration;
             foreach (string path in paths)
             {
+                if (deleteAfterCaching && generation != recordingGeneration) yield break;
                 if (deleteAfterCaching && loadedRecordedPaths.Contains(path))
                 {
                     TryDeleteRecordedFile(path);
                     continue;
                 }
 
-                if (!File.Exists(path) || failedAudioPaths.Contains(path) || !TryCheckWavFileReady(path, out long fileLength))
+                if (!File.Exists(path) || failedAudioPaths.Contains(path))
                 {
+                    continue;
+                }
+
+                if (deleteAfterCaching && discardBeforeUtc != default && IsPreviousSession(path)) continue;
+                WavReadiness readiness = CheckWavFileReadiness(path, out long fileLength);
+                if (readiness == WavReadiness.NotReady)
+                {
+                    continue;
+                }
+
+                if (readiness == WavReadiness.Invalid)
+                {
+                    if (deleteAfterCaching)
+                    {
+                        loadedRecordedPaths.Add(path);
+                        TryDeleteRecordedFile(path);
+                    }
+                    else
+                    {
+                        failedAudioPaths.Add(path);
+                        SkinwalkerLogger.LogWarning($"Skipping invalid or truncated WAV file before FMOD load: {path} (bytes={fileLength})");
+                    }
+
                     continue;
                 }
 
@@ -501,6 +781,15 @@
                     using (UnityWebRequest request = UnityWebRequestMultimedia.GetAudioClip(fileUri, AudioType.WAV))
                     {
                         yield return request.SendWebRequest();
+                        if (deleteAfterCaching && generation != recordingGeneration)
+                        {
+                            if (request.result == Result.Success)
+                            {
+                                var stale = DownloadHandlerAudioClip.GetContent(request);
+                                if (stale != null) Destroy(stale);
+                            }
+                            yield break;
+                        }
 
                         if (request.result != Result.Success)
                         {
@@ -512,19 +801,21 @@
                         AudioClip audioClip = DownloadHandlerAudioClip.GetContent(request);
                         if (audioClip != null)
                         {
-                            if (!deleteAfterCaching || (audioClip.length > 0.9f && HasAudibleSignal(audioClip)))
+                            if (!deleteAfterCaching)
                             {
                                 referencedList.Add(audioClip);
-
-                                if (deleteAfterCaching &&
-                                    SkinwalkerNetworkManager.Instance is { IsHostSession: false, IsHostSyncedPlaybackActive: true } netManager)
+                            }
+                            else if (audioClip.length > 0.9f && HasAudibleSignal(audioClip))
+                            {
+                                AudioClip clipToCache = audioClip;
+                                bool normalize = SkinwalkerConfig.NormalizeRecordedVoices == null || SkinwalkerConfig.NormalizeRecordedVoices.Value;
+                                if (normalize && VoiceAudioProcessor.TryProcessRecordedClip(audioClip, true, out AudioClip processedClip) && processedClip != null)
                                 {
-                                    if (!netManager.TryUploadRecordedClipToHost(audioClip))
-                                    {
-                                        pendingUploadClip = audioClip;
-                                    }
-                                    TrimSyncedClientFallbackCache();
+                                    Destroy(audioClip);
+                                    clipToCache = processedClip;
                                 }
+
+                                RegisterRecordedClip(clipToCache);
                             }
                             else
                             {
@@ -554,6 +845,13 @@
             }
         }
 
+        private bool IsPreviousSession(string path)
+        {
+            try { return File.GetLastWriteTimeUtc(path) < discardBeforeUtc; }
+            catch (IOException) { return true; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
         private void TryDeleteRecordedFile(string path)
         {
             try
@@ -577,6 +875,8 @@
         private void DisableRecording()
         {
             recordingEnabled = false;
+            activeInMemoryCapture = false;
+            MemoryVoiceCapture.SetCapturing(false);
             if (DebugSettings.Instance == null)
             {
                 return;
@@ -671,6 +971,7 @@
                 int removeIndex = UnityEngine.Random.Range(0, cachedRecordedAudio.Count);
                 AudioClip clip = cachedRecordedAudio[removeIndex];
                 cachedRecordedAudio.RemoveAt(removeIndex);
+                if (ReferenceEquals(clip, pendingUploadClip)) pendingUploadClip = null;
                 if (clip != null)
                 {
                     Destroy(clip);
@@ -719,6 +1020,9 @@
 
         public void ClearCache()
         {
+            recordingGeneration++;
+            MemoryVoiceCapture.ClearPending(recordingGeneration);
+            if (!SkinwalkerConfig.KeepFilesBetweenSessions.Value) discardBeforeUtc = DateTime.UtcNow;
             pendingUploadClip = null;
             foreach (AudioClip clip in cachedRecordedAudio)
             {

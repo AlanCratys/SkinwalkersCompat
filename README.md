@@ -1,77 +1,127 @@
-# SkinwalkersCompat（拟声怪 V81 兼容重制版）
+<h1 align="center">SkinwalkersCompat（拟声怪 V81 兼容重制版）</h1>
 
-**The monsters have learned how to mimic the voices of your friends** - rebuilt, fixed, and updated for **Lethal Company V81** (`Unity 2022.3.62f2`).
+<p align="center">
+  <img alt="Version 2.3.0" src="https://img.shields.io/badge/Version-2.3.0-E35B18?style=flat-square&labelColor=24282C">
+  <img alt="Lethal Company V81" src="https://img.shields.io/badge/Lethal%20Company-V81-E35B18?style=flat-square&labelColor=24282C">
+  <img alt="BepInEx 5" src="https://img.shields.io/badge/BepInEx-5-526D82?style=flat-square&labelColor=24282C">
+  <img alt="Hybrid Sync / Client-Side" src="https://img.shields.io/badge/Sync-Hybrid%20%2F%20Client--Side-2F8F6B?style=flat-square&labelColor=24282C">
+  <img alt="AI Assisted" src="https://img.shields.io/badge/AI-Assisted-7A5AF8?style=flat-square&labelColor=24282C">
+  <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/License-AGPL--3.0-E35B18?style=flat-square&labelColor=24282C"></a>
+</p>
 
-> **中文简介（拟声怪）**：怪物会录下队友在游戏内的语音并在设施内外随机模仿播放！本 Mod 基于 `OptimizedSkinwalkers` / 原版 `Skinwalkers` 针对 **致命公司 V81** 全面重制修复：支持全部 32 种原版怪物、**支持房主同步发声（主客机都装时全员同听同一句，纯客机进房自动回退本地播放）**、修复房主→客机配置同步、新增模组怪物黑白名单、修复音频内存泄漏与录音占用报错。**请勿**与旧版 `RugbugRedfern-Skinwalkers` 或 `LynxDev-OptimizedSkinwalkers` 同时安装。
+<p align="center">
+  <strong>怪物学会了模仿你队友的声音——更清晰、全员同步听见、不伤硬盘，连面具人都会偷穿队友装扮。</strong><br>
+  The monsters mimic your friends' voices — crisp 48kHz synced audio, zero-disk memory capture, loudness balancing, and Masked player cosmetic mimicry.
+</p>
 
-Based on [LynxDev's OptimizedSkinwalkers](https://thunderstore.io/c/lethal-company/p/LynxDev/OptimizedSkinwalkers/) (deprecated) and [RugbugRedfern's original Skinwalkers](https://thunderstore.io/c/lethal-company/p/RugbugRedfern/Skinwalkers/).
-
-> **WARNING:** Do **NOT** install alongside `RugbugRedfern-Skinwalkers` or `LynxDev-OptimizedSkinwalkers` - they will conflict.
-
----
-
-## Information
-
-Enemies will listen to your crew's in-game voices and play clips back at random moments, creating eerie and hilarious coincidences throughout the facility and outdoors.
-
-Unlike the original scene-wide polling approach, this rebuild keeps `OptimizedSkinwalkers`' lightweight enemy-spawn tracking while fixing its broken networking, config loading, and audio caching for V81.
-
-### What's Fixed & Improved in V81 Rebuild
-
-- **Hybrid Host-Synced Voice Playback + Pure-Client Fallback (v2.2.0)**:
-  - When both host and clients install `SkinwalkersCompat` (and `Sync Voice Playback = true`), the host broadcasts compact **12 kHz IMA ADPCM** clips (`<= 36 KB`) so everyone near a monster hears the exact same voice line at the exact same moment (with `DressGirlAI` haunt isolation and rate-limited client contribution so the host's own voice is included).
-  - When joining a host **without** `SkinwalkersCompat`, clients automatically fall back to pure client-side local playback with zero Netcode/prefab errors.
-- **Working Config & Host-to-Client Sync**: Replaced the unspawned runtime `NetworkObject` (which caused `SetupConfig` to never execute) with Unity Netcode `CustomMessagingManager` named messages.
-  - Local config (`Voice Line Frequency`, per-enemy toggles, etc.) now applies immediately.
-  - Host config automatically syncs to all clients running this mod, while remaining **100% safe for vanilla clients** (no disconnects or prefab errors).
-- **Lethal Company V81 Compatibility**: Recompiled against V81 assemblies with readable config entries for V60-V81 vanilla creatures (`Maneater`, `Giant Sapsucker`, `Cadaver Bloom`, `Cadaver Growth`, `Puma`, `Stingray`, `Lasso Man`).
-- **Manual Modded Enemy Whitelist & Blacklist**: Fine-tune individual modded enemies by name (`EnemyType.enemyName`, `EnemyAI` class name, or full type name) with host-to-client sync and one-time `LogOutput.log` name logging.
-- **Audio & Stability Fixes**: Fixed `UnityWebRequest` disposal leaks, post-playback `AudioClip` memory leaks, `file:///` URI loading, locked-WAV `ProtocolError` warning spam while Dissonance is actively recording, dead-silent WAV filtering, duplicate locked-WAV loads, Windows file-lock exceptions when deleting cached WAVs, `DontDestroyOnLoad` object leaks on lobby rejoin, and round-reset enemy tracking. Added `DiagnosticWavGuard` (2.4 MB per-session open-mic WAV cap + OS I/O error protection) and frame-paced WAV decoding to prevent gameplay hitches.
+> **冲突提示 / Warning**：请勿与旧版 `RugbugRedfern-Skinwalkers` 或 `LynxDev-OptimizedSkinwalkers` 同时安装。Do **NOT** install alongside `RugbugRedfern-Skinwalkers` or `LynxDev-OptimizedSkinwalkers`.
 
 ---
 
-## Configuration
+<details open>
+<summary><strong>中文介绍（拟声怪）</strong></summary>
 
-All players who want to hear mimicked voices should install the mod. Make sure your **in-game microphone** is enabled.
+### 为什么选 SkinwalkersCompat？
 
-Configure via your mod manager (Gale / r2modman) or manually edit `BepInEx/config/ALAN_TEAM.SkinwalkersCompat.cfg`:
+- **全员同步听到同一句，单人进房也能玩**
+  房主和队友都装时，同一只怪物会在同一时刻对全队说出完全相同的队友语音，吓人效果翻倍；如果房主没装，或你想自己保留纯本地玩法（`Sync With Host = false`），会自动无缝回退为本地拟声，零报错、不挑房间。
+- **48 kHz 高清 Opus 同步，音质清脆、带宽省 5 倍以上**
+  全新 v3 同步协议直接复用游戏内置 Opus 语音编码，相比传统无损音频体积缩小约 **5~11 倍**，不仅声音清脆不糊不闷，联机也更流畅（原生库不可用时自动无损回退，并兼容 v2.2.0 队友）。
+- **内存直采，告别临时录音写盘**
+  默认直接从游戏语音内存截获队友声音，不再反复向硬盘写入和删除 `Dissonance_Diagnostics/*.wav`，彻底减少卡顿、文件占用告警和卡麦写爆磁盘风险。
+- **自动去喷麦 + 响度平衡，更像真队友在叫你**
+  录到的队友声音会自动去除低频喷麦与直流底噪，并做柔和的响度归一与防破音限幅，告别忽大忽小或突然炸麦（不影响 `Custom_Sounds` 自定义音效）。
+- **假人（面具人）偷穿队友妆容与宇航服**
+  自然生成与玩家转化的假人都会模仿真实队友的头饰妆容与宇航服（兼容 `MoreCompany`、`More_Suits` 及常见第三方骨骼挂件装饰 Mod），在昏暗走廊里更难分辨真假队友。
+- **原生适配 V81 全 32 种怪物 + 模组怪黑白名单 + 中英双语配置**
+  覆盖 V81 全部原版生物，支持按分类或手动黑白名单管理模组怪物；所有配置项自带简体中文与英文说明，打开 Gale / r2modman / LethalConfig 一眼看懂。
 
-### `[Voice Settings]`
-- **`Voice Line Frequency`** (default `1`): Multiplier for how often each enemy speaks (base interval `15-40s`). Set to `2` for twice as often, `0.5` for half as often, or `0` to disable.
-- **`Sync Voice Playback`** (default `true`): When enabled by the host, all clients running `SkinwalkersCompat` hear the exact same synchronized voice clip from the same monster at the same time. If the host does not have the mod (or sets this to `false`), clients automatically fall back to local playback.
+### 常用配置速览
 
-### `[Monster Voices]`
-- Individual `true`/`false` toggles for every vanilla enemy (automatically discovers new `EnemyAI` subclasses).
-- Group toggles for modded enemies: `Inside`, `Outside`, `Day Time`, `Night Time`, `Unspecified`.
-- **`Modded Enemies Whitelist`** (default empty): Comma-separated list of modded enemies to **always enable** (overrides the category toggles above).
-- **`Modded Enemies Blacklist`** (default empty): Comma-separated list of enemies to **always disable** (takes priority over both Whitelist and category toggles).
-  - Matches `EnemyType.enemyName`, `EnemyAI` class name, or full type name (case-insensitive), e.g. `Rolling Giant, RollingGiantAI, Shy Guy`.
-  - Tip: When an unrecognized modded enemy spawns, its exact `enemyName` and `type` are logged once in `BepInEx/LogOutput.log`.
+配置文件路径：`BepInEx/config/ALAN_TEAM.SkinwalkersCompat.cfg`（支持通过模组管理器直接修改）。
 
-### `[Extra Settings]`
-- **`Keep Files Between Sessions`** (default `false`): Keep remaining recordings in `Dissonance_Diagnostics` across launches.
-- **`Time For File Caching`** (default `8`): Interval in seconds for scanning and caching recordings (minimum `8`).
-- **`Add custom sounds`** (default `false`): Creates `<GameDir>/Custom_Sounds` where you can drop custom `.wav` files (not deleted automatically).
-- **`Custom sounds frequency`** (default `50`, range `0-100`): Chance of playing custom sounds vs. recorded player voices (`0` = recordings only, `100` = custom sounds only).
+| 分类 | 配置项 | 默认值 | 作用说明 |
+|---|---|---|---|
+| `[Voice Settings]` | `Voice Line Frequency` | `1` | 怪物模仿频率倍率（`2` 翻倍，`0.5` 减半，`0` 关闭语音模仿） |
+| `[Voice Settings]` | `Sync Voice Playback` | `true` | **房主开关**：开启后全员同步听见同一只怪物说同一句话 |
+| `[Voice Settings]` | `Sync With Host` | `true` | **客机开关**：关闭后仅自己走纯本地配置与本地拟声，不影响他人 |
+| `[Voice Settings]` | `Use Opus Sync Codec` | `true` | 优先用内置 48 kHz Opus 压缩同步语音（关闭则改用无损 Delta-PCM） |
+| `[Voice Settings]` | `In-Memory Voice Capture` | `true` | 内存直采队友语音，零临时 `.wav` 写盘 |
+| `[Voice Settings]` | `Normalize Recorded Voices` | `true` | 自动去喷麦、平衡响度并柔和防破音 |
+| `[Masked Mimicry]` | `Masked Mimic Player Cosmetics` | `true` | 假人模仿真实队友的妆容装饰（兼容 MoreCompany 等） |
+| `[Masked Mimicry]` | `Masked Match Player Suit` | `true` | 自然生成的假人同步模仿对应队友的宇航服 |
+| `[Monster Voices]` | 原版怪物开关 / 模组怪黑白名单 | — | 单独开关 32 种 V81 原版怪，或用逗号指定模组怪白/黑名单 |
+| `[Extra Settings]` | `Add custom sounds` | `false` | 开启后可在游戏目录 `Custom_Sounds` 放入自定义 `.wav` 音效 |
 
----
+### 安装、兼容与常见问题
 
-## FAQ
+- **适用版本**：Lethal Company **V81** + **BepInExPack 5.4.2100**，所有想听到怪物拟声的玩家建议安装并开启游戏内麦克风。
+- **生态搭配**：可与 **BetterVoice**（提升源头语音清晰度）、**MoreCompany**、**More_Suits**、**LethalChinese** 安心搭配使用。
+- **会上传我的隐私录音或使用 AI 合成吗？**
+  **不会。** 本模组不调用任何 AI 变声，也不连接任何外部服务器；联机同步仅通过游戏自带 Netcode 在当前房间队友之间临时转发短语音，离房或退出即清空。
+- **会占满硬盘吗？**
+  **不会。** 默认内存直采不向硬盘写临时 `.wav`，内存缓存上限 200 条且退出房间自动清空。
 
-- **Does this mod use AI?**
-  No! There is no AI involved at all. It simply records in-game voice clips and plays them back from monsters.
+### 灵感来源与致谢
+
+- 原版 **[Skinwalkers](https://thunderstore.io/c/lethal-company/p/RugbugRedfern/Skinwalkers/)**（作者 `RugbugRedfern`）
+- **[OptimizedSkinwalkers](https://thunderstore.io/c/lethal-company/p/LynxDev/OptimizedSkinwalkers/)**（作者 `LynxDev`，[GitHub](https://github.com/lynxcool/OptimizedSkinwalkers)）
+- **SkinwalkersCompat** 由 **AlanCratys（ALAN_TEAM）** 面向 V81 持续维护（[GitHub](https://github.com/AlanCratys/SkinwalkersCompat)），采用 **AGPL-3.0** 开源协议（详见 `LICENSE` 与 `NOTICE.md`）。
+
+> **AI 辅助开发声明**：本模组由 ALAN_TEAM 在 AI 辅助下编写代码、文档与测试，并已按社区规则勾选 Thunderstore `AI Generated` 标签。
+
+</details>
+
+<details>
+<summary><strong>English</strong></summary>
+
+### Why SkinwalkersCompat?
+
+- **Synchronized Crew-Wide Mimicry + Automatic Local Fallback**
+  When host and clients both install `SkinwalkersCompat`, every nearby player hears the **exact same mimicked voice from the exact same monster at the exact same moment**. Joining a vanilla host (or setting `Sync With Host = false` on your own client) seamlessly falls back to pure client-side local playback with zero errors.
+- **Crisp 48 kHz Native Opus Sync (5–11× Smaller Packets)**
+  Unified v3 sync protocol leverages Lethal Company's built-in Opus voice codec at 48 kHz (default 48 kbps) for clear wideband speech at tiny network bandwidth, with automatic lossless Delta-PCM fallback and backward compatibility for v2.2.0 peers.
+- **Zero-Disk In-Memory Voice Capture**
+  Captures decoded teammate speech directly from Dissonance playback in memory—no more writing, polling, and deleting temporary `Dissonance_Diagnostics/*.wav` files on your drive.
+- **Automatic Rumble Removal & Loudness Balancing**
+  Recorded clips get lightweight 85 Hz high-pass filtering, active-speech RMS loudness normalization, and soft-clip limiting so monsters sound consistently clear and natural without ear-piercing clipping (leaves `Custom_Sounds` untouched).
+- **Masked Enemy Cosmetic & Suit Mimicry**
+  Both naturally spawned and player-converted Masked enemies mimic real crewmates' hats/cosmetics (compatible with `MoreCompany` and third-party bone-attached cosmetic mods) and suits (`More_Suits`).
+- **Full Lethal Company V81 Support & Bilingual Configs**
+  Supports all 32 V81 vanilla creatures, modded enemy category toggles plus manual Whitelist/Blacklist, and clear English + Simplified Chinese descriptions in Gale / r2modman / LethalConfig.
+
+### Key Settings
+
+Edit via your mod manager or `BepInEx/config/ALAN_TEAM.SkinwalkersCompat.cfg`:
+
+| Section | Key | Default | Description |
+|---|---|---|---|
+| `[Voice Settings]` | `Voice Line Frequency` | `1` | Mimic frequency multiplier (`2` = twice as often, `0.5` = half, `0` = disable) |
+| `[Voice Settings]` | `Sync Voice Playback` | `true` | **Host toggle**: broadcast synced monster voices to all opted-in clients |
+| `[Voice Settings]` | `Sync With Host` | `true` | **Client toggle**: set `false` to stay strictly local without affecting others |
+| `[Voice Settings]` | `Use Opus Sync Codec` | `true` | Use built-in 48 kHz Opus compression for v3 sync (falls back to lossless Delta-PCM if off) |
+| `[Voice Settings]` | `In-Memory Voice Capture` | `true` | Capture teammate voices in memory without writing temp `.wav` files |
+| `[Voice Settings]` | `Normalize Recorded Voices` | `true` | High-pass rumble removal, RMS loudness balancing, and soft-clip limiting |
+| `[Masked Mimicry]` | `Masked Mimic Player Cosmetics` | `true` | Masked enemies wear mimicked crewmates' cosmetics (`MoreCompany` & 3rd-party) |
+| `[Masked Mimicry]` | `Masked Match Player Suit` | `true` | Naturally spawned Masked enemies also match the mimicked crewmate's suit |
+| `[Monster Voices]` | Vanilla toggles / Whitelist & Blacklist | — | Toggle any of the 32 V81 vanilla enemies or filter modded enemies by name |
+| `[Extra Settings]` | `Add custom sounds` | `false` | Load custom `.wav` files from `<GameDir>/Custom_Sounds` |
+
+### FAQ
+
+- **Does this mod use AI voice cloning or external servers?**
+  No. It only replays short in-game voice clips recorded during your session. Synced clips are relayed solely through Lethal Company's own lobby Netcode and cleared when leaving the lobby.
 - **Does it fill up my hard drive?**
-  No. Recorded clips are moved into memory (capped at 200 clips) and automatically deleted from disk every few seconds. Memory cache is cleared when leaving a lobby or closing the game.
-- **Does this mod upload or steal my voice recordings?**
-  No external servers are ever contacted. When `Sync Voice Playback` is enabled in a multiplayer lobby, short compressed clips are only relayed peer-to-peer through Lethal Company's own Netcode lobby connection between players in your current session, and never stored externally. Set `Sync Voice Playback = false` if you want strictly local-only playback.
-- **Can I play alone?**
-  Voice mimicking needs friends talking in-game (unless you enable `Add custom sounds` with your own `.wav` files).
+  No. In-memory capture avoids writing temporary `.wav` files altogether, and the in-memory pool is capped at 200 clips and cleared on disconnect/exit.
+- **Does it work with BetterVoice / MoreCompany / LethalChinese?**
+  Yes! `BetterVoice` improves source voice clarity, `MoreCompany` cosmetics are mirrored onto Masked enemies, and all settings include native Chinese + English hints.
 
----
+### Inspiration & Credits
 
-## Credits & License
-
-- Original **Skinwalkers** mod by **RugbugRedfern** ([Thunderstore](https://thunderstore.io/c/lethal-company/p/RugbugRedfern/Skinwalkers/))
+- Original **Skinwalkers** by **RugbugRedfern** ([Thunderstore](https://thunderstore.io/c/lethal-company/p/RugbugRedfern/Skinwalkers/))
 - **OptimizedSkinwalkers** fork by **LynxDev** ([GitHub](https://github.com/lynxcool/OptimizedSkinwalkers) / [Thunderstore](https://thunderstore.io/c/lethal-company/p/LynxDev/OptimizedSkinwalkers/))
-- **SkinwalkersCompat** maintained by **AlanCratys** ([GitHub](https://github.com/AlanCratys/OptimizedSkinwalkers))
-- Licensed under **GNU Affero General Public License v3.0 (AGPL-3.0)** - see `LICENSE`.
+- **SkinwalkersCompat** maintained by **AlanCratys (ALAN_TEAM)** ([GitHub](https://github.com/AlanCratys/SkinwalkersCompat)), licensed under **AGPL-3.0** (`LICENSE`, `NOTICE.md`).
+
+> **AI Disclosure**: ALAN_TEAM used AI assistance for code, documentation, and testing. Tagged `AI Generated` on Thunderstore.
+
+</details>
