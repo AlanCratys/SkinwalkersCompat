@@ -1,7 +1,7 @@
 <h1 align="center">SkinwalkersCompat（拟声怪 V81 兼容重制版）</h1>
 
 <p align="center">
-  <img alt="Version 2.3.1" src="https://img.shields.io/badge/Version-2.3.1-E35B18?style=flat-square&labelColor=24282C">
+  <img alt="Version 2.3.2" src="https://img.shields.io/badge/Version-2.3.2-E35B18?style=flat-square&labelColor=24282C">
   <img alt="Lethal Company V81" src="https://img.shields.io/badge/Lethal%20Company-V81-E35B18?style=flat-square&labelColor=24282C">
   <img alt="BepInEx 5" src="https://img.shields.io/badge/BepInEx-5-526D82?style=flat-square&labelColor=24282C">
   <img alt="Hybrid Sync / Client-Side" src="https://img.shields.io/badge/Sync-Hybrid%20%2F%20Client--Side-2F8F6B?style=flat-square&labelColor=24282C">
@@ -179,3 +179,5 @@ Edit via your mod manager or `BepInEx/config/ALAN_TEAM.SkinwalkersCompat.cfg`:
 > **AI Disclosure**: ALAN_TEAM used AI assistance for code, documentation, and testing. Tagged `AI Generated` on Thunderstore.
 
 </details>
+
+[完整对应源码与构建说明 · Corresponding source and build files · v2.3.2](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.2)

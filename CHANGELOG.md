@@ -1,3 +1,8 @@
+# 2.3.2
+
+- 精简安装包，源码和构建工具移至 GitHub。游戏功能和配置保持不变。
+- Smaller install. Source and build tools are on GitHub. Gameplay and settings are unchanged.
+
 # Changelog
 
 ## 2.3.1

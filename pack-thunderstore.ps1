@@ -50,10 +50,10 @@ if (-not (Test-Path $dllPath)) {
 
 # 4. Stage Thunderstore package directory
 $distDir = Join-Path $root "dist"
-$stageDir = Join-Path $distDir "stage"
+$stageDir = Join-Path $distDir ([guid]::NewGuid().ToString())
 $pluginDir = Join-Path $stageDir "BepInEx\plugins\$($manifest.name)"
 
-if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
+
 New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
 
 Copy-Item $manifestPath (Join-Path $stageDir "manifest.json")
@@ -63,21 +63,12 @@ Copy-Item $changelogPath (Join-Path $stageDir "CHANGELOG.md")
 Copy-Item $licensePath (Join-Path $stageDir "LICENSE")
 Copy-Item $dllPath (Join-Path $pluginDir "ALAN_TEAM.SkinwalkersCompat.dll")
 Copy-Item (Join-Path $root 'NOTICE.md') $stageDir
-$source = Join-Path $stageDir 'Source'
-New-Item -ItemType Directory -Path (Join-Path $source 'scripts') -Force | Out-Null
-Get-ChildItem (Join-Path $root 'scripts') -File -Filter '*.cs' | Copy-Item -Destination (Join-Path $source 'scripts')
-foreach ($file in 'OptimizedSkinwalkersPlugin.cs','OptimizedSkinwalkers.csproj','NuGet.Config','thunderstore.toml','pack-thunderstore.ps1','NOTICE.md','LICENSE','README.md','CHANGELOG.md') {
-    Copy-Item (Join-Path $root $file) $source
-}
-New-Item -ItemType Directory -Path (Join-Path $source 'thunderstore') -Force | Out-Null
-Copy-Item $manifestPath,$iconPath (Join-Path $source 'thunderstore')
-
 # 5. Create Zip archive with POSIX forward slashes (required by Thunderstore Linux validator)
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipName = "$($manifest.name)-$($manifest.version_number).zip"
 $zipPath = Join-Path $distDir $zipName
-if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+if (Test-Path $zipPath) { throw "Archive existing ZIP first" }
 
 $zipArchive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
@@ -89,6 +80,12 @@ try {
 } finally {
     $zipArchive.Dispose()
 }
-Remove-Item -Recurse -Force $stageDir
+$expected = @('icon.png','README.md','CHANGELOG.md','LICENSE','NOTICE.md','manifest.json','BepInEx/plugins/SkinwalkersCompat/ALAN_TEAM.SkinwalkersCompat.dll')
+$check = [IO.Compression.ZipFile]::OpenRead($zipPath)
+try {
+    if (Compare-Object $expected $check.Entries.FullName -CaseSensitive) { throw 'Unexpected ZIP contents' }
+} finally { $check.Dispose() }
+if ((Resolve-Path -LiteralPath $stageDir).Path -ne $stageDir -or (Get-Item -LiteralPath $stageDir).LinkType) { throw 'Unsafe staging directory' }
+Remove-Item -LiteralPath $stageDir -Recurse -Force
 
 Write-Host "Thunderstore package created: $zipPath" -ForegroundColor Green
