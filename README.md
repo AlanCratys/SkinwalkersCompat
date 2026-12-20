@@ -1,7 +1,7 @@
 <h1 align="center">SkinwalkersCompat（拟声怪 V81 兼容重制版）</h1>
 
 <p align="center">
-  <img alt="Version 2.3.2" src="https://img.shields.io/badge/Version-2.3.2-E35B18?style=flat-square&labelColor=24282C">
+  <img alt="Version 2.3.3" src="https://img.shields.io/badge/Version-2.3.3-E35B18?style=flat-square&labelColor=24282C">
   <img alt="Lethal Company V81" src="https://img.shields.io/badge/Lethal%20Company-V81-E35B18?style=flat-square&labelColor=24282C">
   <img alt="BepInEx 5" src="https://img.shields.io/badge/BepInEx-5-526D82?style=flat-square&labelColor=24282C">
   <img alt="Hybrid Sync / Client-Side" src="https://img.shields.io/badge/Sync-Hybrid%20%2F%20Client--Side-2F8F6B?style=flat-square&labelColor=24282C">
@@ -14,6 +14,10 @@
   The monsters mimic your friends' voices — crisp 48kHz synced audio, zero-disk capture, loudness balancing, and an optional Realistic Masked mode.
 </p>
 
+> **[免费获取 2.3.3 对应源码和构建说明 · Free source and build files](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.3)** · AGPL-3.0 · [ZIP](https://github.com/AlanCratys/SkinwalkersCompat/archive/refs/tags/v2.3.3.zip)
+>
+> 房主请在开局前将此链接和语音说明提供给所有参与者，包括未安装模组的队友。Hosts should share this link and the voice notice with everyone before play, including players without the mod.
+
 > **冲突提示 / Warning**：请勿与旧版 `RugbugRedfern-Skinwalkers` 或 `LynxDev-OptimizedSkinwalkers` 同时安装。Do **NOT** install alongside `RugbugRedfern-Skinwalkers` or `LynxDev-OptimizedSkinwalkers`.
 
 ---
@@ -24,7 +28,7 @@
 ### 为什么选 SkinwalkersCompat？
 
 - **全员同步听到同一句，单人进房也能玩**
-  房主和队友都装时，同一只怪物会在同一时刻对全队说出完全相同的队友语音，吓人效果翻倍；如果房主没装，或你想自己保留纯本地玩法（`Sync With Host = false`），会自动无缝回退为本地拟声，零报错、不挑房间。
+  房主和队友都装时，同一只怪物会在同一时刻对全队说出完全相同的队友语音，吓人效果翻倍；如果房主没装，或你想自己保留纯本地玩法（`Sync With Host = false`），会自动无缝回退为本地拟声，具体表现取决于房间配置。
 - **48 kHz 高清 Opus 同步，音质清脆、带宽省 5 倍以上**
   全新 v3 同步协议直接复用游戏内置 Opus 语音编码，相比传统无损音频体积缩小约 **5~11 倍**，不仅声音清脆不糊不闷，联机也更流畅（原生库不可用时自动无损回退，并兼容 v2.2.0 队友）。
 - **内存直采，告别临时录音写盘**
@@ -180,4 +184,14 @@ Edit via your mod manager or `BepInEx/config/ALAN_TEAM.SkinwalkersCompat.cfg`:
 
 </details>
 
-[完整对应源码与构建说明 · Corresponding source and build files · v2.3.2](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.2)
+## 语音与隐私 / Voice and privacy
+
+启用前请告知房间内所有玩家并取得同意。默认从本机 Dissonance 播放流截取队友的声音，缓存在内存中供怪物模仿。未安装此模组的队友的声音也可能被采集。开启同步后，客机可向房主上传语音片段，房主可把片段发给兼容客机重放。接收方可能保留副本。
+
+- 客机关闭 `Sync With Host`，房主关闭 `Sync Voice Playback` 可关闭相应同步。本地拟声仍可能采集声音。如不同意采集，请所有参与者停用模组并重启游戏。
+- 关闭 `In-Memory Voice Capture` 可能启用 Dissonance 诊断 WAV 文件。模组会尝试删除已处理的文件，异常退出或文件占用可能留下副本。请在退出后检查 `Dissonance_Diagnostics`。返回主菜单或组件销毁时清理本机模组缓存，无法撤回已传出的片段。
+- 整合包请保留 LICENSE、NOTICE.md、本说明及页首的免费源码链接。
+
+Get everyone's consent before enabling this mod. Local playback may include unmodded teammates. Clips are normally buffered in memory for mimicry. With sync enabled, clients can upload clips to the host, which can relay them to compatible clients. Recipients can retain copies. Disable `Sync With Host` on clients or `Sync Voice Playback` on hosts to stop the respective sync. Local capture may continue. To prevent capture by this mod, everyone should disable it and restart. Returning to the main menu or destroying the component clears the local mod cache. With memory capture off, diagnostic WAV files may remain in `Dissonance_Diagnostics` after a crash or failed deletion. Check after quitting. Keep LICENSE, NOTICE.md and this README with the free source link when repackaging.
+
+[完整对应源码与构建说明 · Corresponding source and build files · v2.3.3](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.3)

@@ -1,6 +1,6 @@
 {
   "name": "SkinwalkersCompat",
-  "version_number": "2.3.2",
+  "version_number": "2.3.3",
   "website_url": "https://github.com/AlanCratys/SkinwalkersCompat",
   "description": "Monsters mimic friends' voices in Lethal Company V81 - clear 48kHz Opus sync, zero-disk capture, loudness balancing, Masked names/cosmetics/head-scale mimicry, local fallback, and filters.",
   "dependencies": [

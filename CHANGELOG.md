@@ -1,3 +1,8 @@
+# 2.3.3 · 2026-12-20
+
+- ALAN_TEAM 在随包文档中补充免费源码链接和语音采集、传输与清理说明。游戏界面不变。
+- ALAN_TEAM updated the bundled source offer and voice privacy notes. The game UI is unchanged.
+
 # 2.3.2
 
 - 精简安装包，源码和构建工具移至 GitHub。游戏功能和配置保持不变。
