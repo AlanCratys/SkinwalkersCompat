@@ -92,6 +92,8 @@ namespace SkinwalkersCompat
                 PatchMaskedPostfix(nameof(MaskedPlayerEnemy.SetVisibilityOfMaskedEnemy), nameof(MaskedSetVisibilityPostfix));
                 PatchMaskedPostfix(nameof(MaskedPlayerEnemy.KillEnemy), nameof(MaskedKillEnemyPostfix));
 
+                harmony.Patch(AccessTools.Method(typeof(EnemyAI), nameof(EnemyAI.EnableEnemyMesh)),
+                    prefix: new HarmonyMethod(typeof(MaskedCosmeticMimicry), nameof(PruneRemovedCosmetics)));
                 SkinwalkerLogger.Log("Installed MaskedCosmeticMimicry hooks.");
             }
             catch (Exception ex)
@@ -140,12 +142,13 @@ namespace SkinwalkersCompat
 
         private static void MaskedStartPostfix(MaskedPlayerEnemy __instance)
         {
-            if (!IsEnabled() || __instance == null)
+            if (__instance == null)
             {
                 return;
             }
 
-            EnsureController(__instance).ScheduleApply(waitExtraFrame: true);
+            var controller = EnsureController(__instance);
+            if (IsEnabled()) controller.ScheduleApply(waitExtraFrame: true);
         }
 
         private static void MaskedSetEnemyOutsidePostfix(MaskedPlayerEnemy __instance)
@@ -186,7 +189,7 @@ namespace SkinwalkersCompat
             }
         }
 
-        private static bool IsEnabled()
+        internal static bool IsEnabled()
         {
             return SkinwalkerConfig.EnableRealisticMasked != null &&
                    SkinwalkerConfig.EnableRealisticMasked.Value &&
@@ -224,6 +227,13 @@ namespace SkinwalkersCompat
             }
 
             return true;
+        }
+
+        internal static PlayerControllerB GetPresentationTarget(MaskedPlayerEnemy masked)
+        {
+            if (masked.mimickingPlayer != null) return masked.mimickingPlayer;
+            var controller = masked.GetComponent<MaskedCosmeticMimicController>();
+            return controller != null ? controller.Target : SelectTargetPlayer(masked);
         }
 
         internal static PlayerControllerB SelectTargetPlayer(MaskedPlayerEnemy masked)
@@ -275,7 +285,7 @@ namespace SkinwalkersCompat
                 return;
             }
 
-            PlayerControllerB target = SelectTargetPlayer(masked);
+            PlayerControllerB target = controller.Target;
             if (target == null)
             {
                 return;
@@ -288,19 +298,15 @@ namespace SkinwalkersCompat
             if (controller.HasApplied &&
                 controller.AppliedClientId == targetClientId &&
                 controller.AppliedWasConverted == isConverted &&
-                controller.AppliedSuitId == target.currentSuitID)
+                controller.AppliedSuitId == target.currentSuitID && controller.SuitStillApplied)
             {
                 controller.SyncVisibility();
                 return;
             }
 
-            int appliedSuitId = -1;
-            if (!isConverted &&
-                SkinwalkerConfig.MaskedMimicMatchSuit != null &&
-                SkinwalkerConfig.MaskedMimicMatchSuit.Value)
-            {
-                appliedSuitId = TryApplyPlayerSuit(masked, target);
-            }
+            controller.CaptureBase();
+            int appliedSuitId = TryApplyPlayerSuit(masked, target);
+            if (appliedSuitId < 0) return;
 
             Transform maskedModel = masked.transform.Find("ScavengerModel");
             Transform maskedMetarig = maskedModel != null ? maskedModel.Find("metarig") : null;
@@ -313,6 +319,7 @@ namespace SkinwalkersCompat
             int thirdPartyCount = CloneThirdPartyCosmetics(maskedModel, maskedMetarig, target, controller);
 
             RefreshMaskedRenderers(masked);
+            controller.RememberSuit();
             controller.HasApplied = true;
             controller.AppliedClientId = targetClientId;
             controller.AppliedWasConverted = isConverted;
@@ -349,6 +356,20 @@ namespace SkinwalkersCompat
                 SkinwalkerLogger.LogWarning($"[MaskedCosmetics] Failed to apply suit {target.currentSuitID}: {ex.Message}");
                 return -1;
             }
+        }
+
+        // Unity destroys removed accessories at frame end. A same-frame rebuild still
+        // includes them, so prune stale references just before V81 calls CompareTag.
+        private static void PruneRemovedCosmetics(EnemyAI __instance)
+        {
+            if (__instance is not MaskedPlayerEnemy masked || !masked ||
+                !masked.TryGetComponent<MaskedCosmeticMimicController>(out var controller) ||
+                !controller.HasChangedRenderers) return;
+
+            if (masked.meshRenderers != null && Array.Exists(masked.meshRenderers, r => !r))
+                masked.meshRenderers = Array.FindAll(masked.meshRenderers, r => r);
+            if (masked.skinnedMeshRenderers != null && Array.Exists(masked.skinnedMeshRenderers, r => !r))
+                masked.skinnedMeshRenderers = Array.FindAll(masked.skinnedMeshRenderers, r => r);
         }
 
         private static void RefreshMaskedRenderers(MaskedPlayerEnemy masked)
@@ -712,8 +733,128 @@ namespace SkinwalkersCompat
         {
         }
 
+        [DefaultExecutionOrder(9000)]
         internal sealed class MaskedCosmeticMimicController : MonoBehaviour
         {
+            private static readonly int HandsOut = Animator.StringToHash("HandsOut");
+            private static readonly FieldInfo HandsState = AccessTools.Field(typeof(MaskedPlayerEnemy), "handsOut");
+            private readonly List<(Renderer renderer, bool wasOff)> maskParts = new();
+            private readonly List<(SkinnedMeshRenderer renderer, Material original)> suits = new();
+            private Material appliedSuit;
+            private Light glow;
+            private float glowIntensity;
+            private bool active;
+            private bool captured;
+            private float nextCheck;
+            private PlayerControllerB target;
+            private Action restoreCosmetics;
+            private bool converted;
+            public bool SuitStillApplied => !masked.rendererLOD0 || masked.rendererLOD0.sharedMaterial == appliedSuit;
+            public void RememberSuit() => appliedSuit = masked.rendererLOD0 ? masked.rendererLOD0.sharedMaterial : null;
+            public PlayerControllerB Target
+            {
+                get
+                {
+                    if (masked.mimickingPlayer != null)
+                    {
+                        converted = true;
+                        return target = masked.mimickingPlayer;
+                    }
+                    if (converted || !target || (!target.isPlayerControlled && !target.isPlayerDead))
+                    {
+                        converted = false;
+                        target = SelectTargetPlayer(masked);
+                    }
+                    return target;
+                }
+            }
+
+            public bool HasChangedRenderers { get; private set; }
+
+            public void CaptureBase()
+            {
+                HasChangedRenderers = true;
+                if (captured) return;
+                captured = true;
+                foreach (var lod in new[] { masked.rendererLOD0, masked.rendererLOD1, masked.rendererLOD2 })
+                    if (lod) suits.Add((lod, lod.sharedMaterial));
+                restoreCosmetics = MoreCompanyBridge.SaveAppearance(masked.transform.Find("ScavengerModel/metarig"));
+            }
+
+            private void CaptureMasks()
+            {
+                var seen = new HashSet<Renderer>();
+                void Remember(Renderer r)
+                {
+                    if (r && seen.Add(r)) maskParts.Add((r, r.forceRenderingOff));
+                }
+                if (masked.maskTypes != null)
+                    foreach (var mask in masked.maskTypes)
+                        if (mask) foreach (var part in mask.GetComponentsInChildren<Renderer>(true)) Remember(part);
+                if (masked.maskEyesGlow != null)
+                    foreach (var eye in masked.maskEyesGlow) Remember(eye);
+                glow = masked.maskEyesGlowLight;
+                if (glow) glowIntensity = glow.intensity;
+            }
+
+            // Runs after enemy AI and before animation evaluation. Do not change the
+            // handsOut gameplay field, network messages, kill animation or colliders.
+            private void Update()
+            {
+                if (!masked || !IsEnabled())
+                {
+                    if (active || captured) Restore();
+                    return;
+                }
+                if (!active)
+                {
+                    active = true;
+                    CaptureMasks();
+                    nextCheck = 0;
+                }
+                foreach (var part in maskParts)
+                    if (part.renderer && !part.renderer.forceRenderingOff) part.renderer.forceRenderingOff = true;
+                if (glow && glow.intensity != 0f) glow.intensity = 0f;
+                Animator animator = masked.creatureAnimator;
+                if (animator && animator.isInitialized && animator.GetBool(HandsOut))
+                    animator.SetBool(HandsOut, false);
+                if (masked.isEnemyDead || applyRoutine != null || Time.unscaledTime < nextCheck) return;
+                nextCheck = Time.unscaledTime + .35f;
+                var current = Target;
+                if (current && (!HasApplied || AppliedClientId != current.playerClientId ||
+                    AppliedWasConverted != (masked.mimickingPlayer != null) ||
+                    AppliedSuitId != current.currentSuitID || !SuitStillApplied))
+                    ApplyMimicry(masked, this);
+            }
+
+            private void Restore()
+            {
+                foreach (var part in maskParts)
+                    if (part.renderer) part.renderer.forceRenderingOff = part.wasOff;
+                maskParts.Clear();
+                if (glow && glow.intensity == 0f) glow.intensity = glowIntensity;
+                glow = null;
+                if (active && masked && masked.creatureAnimator && masked.creatureAnimator.isInitialized &&
+                    HandsState?.GetValue(masked) is bool reaching)
+                    masked.creatureAnimator.SetBool(HandsOut, reaching);
+                foreach (var lod in suits)
+                    if (lod.renderer && lod.renderer.sharedMaterial == appliedSuit) lod.renderer.sharedMaterial = lod.original;
+                suits.Clear();
+                restoreCosmetics?.Invoke();
+                restoreCosmetics = null;
+                ClearThirdPartyClones();
+                HasApplied = active = captured = false;
+                appliedSuit = null;
+                if (masked && masked.gameObject.activeInHierarchy) RefreshMaskedRenderers(masked);
+            }
+
+            private void OnDisable()
+            {
+                if (applyRoutine != null) StopCoroutine(applyRoutine);
+                applyRoutine = null;
+                if (active || captured) Restore();
+            }
+
             private readonly List<GameObject> thirdPartyClones = new();
             private Coroutine applyRoutine;
             private MaskedPlayerEnemy masked;
@@ -929,6 +1070,28 @@ namespace SkinwalkersCompat
                 }
 
                 return t.GetComponentInChildren(cosmeticInstanceType, true) != null;
+            }
+
+            public static Action SaveAppearance(Transform rig)
+            {
+                EnsureInitialized();
+                if (!available || !rig) return null;
+                Component original = rig.GetComponent(cosmeticApplicationType);
+                var ids = original && appSpawnedCosmeticsIdsField?.GetValue(original) is List<string> current
+                    ? new List<string>(current) : new List<string>();
+                return () =>
+                {
+                    if (!rig || !rig.gameObject.activeInHierarchy) return;
+                    try
+                    {
+                        var app = rig.GetComponent(cosmeticApplicationType);
+                        if (!app || HasMatchingCosmetics(app, ids)) return;
+                        appClearCosmeticsMethod.Invoke(app, null);
+                        foreach (var id in ids) appApplyCosmeticMethod.Invoke(app, new object[] { id, false });
+                        appRefreshPositionsMethod?.Invoke(app, null);
+                    }
+                    catch (Exception ex) { SkinwalkerLogger.LogWarning($"Masked appearance restore failed: {ex.Message}"); }
+                };
             }
 
             public static int ApplyCosmetics(Transform maskedMetarig, PlayerControllerB target)

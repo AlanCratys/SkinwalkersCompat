@@ -1,5 +1,11 @@
-# 2.3.3 · 2026-12-20
+# 2.3.4 · 2026-12-20
 
+- 拟真假人分为名字模拟和外观模拟。统一宇航服、饰品、面具与追逐抬手，支持对场上假人切换。
+- Realistic Masked now separates name and appearance. Appearance controls the suit, accessories, mask visibility and chase pose together. Existing name and cosmetic preferences carry over.
+- 联机回归修复了卸下饰品后失效的渲染器引用，并保护玩家名字免受自动汉化影响。
+- Removed stale accessory renderers before visibility changes and preserved player names during localization.
+- 从 2.3.2 升级时沿用名字和饰品偏好，原服装开关并入外观模拟。拟声协议不变。
+- Upgrading from 2.3.2 keeps your name and accessory preferences. The suit setting moves into appearance. The voice protocol is unchanged.
 - ALAN_TEAM 在随包文档中补充免费源码链接和语音采集、传输与清理说明。游戏界面不变。
 - ALAN_TEAM updated the bundled source offer and voice privacy notes. The game UI is unchanged.
 

@@ -139,45 +139,45 @@ namespace SkinwalkersCompat
 
         private static void GenerateMaskedMimicryConfig(ConfigFile configFile)
         {
-            EnableRealisticMasked = configFile.Bind(
-                MASKED_MIMICRY,
-                "Enable Realistic Masked",
-                DEFAULT_ENABLE_REALISTIC_MASKED,
-                "Master switch for Realistic Masked (default false; client-side visual). Turning this ON enables all three sub-features below by default: (1) Cosmetics & Suit Mimicry, (2) Overhead Player Name, and (3) Talking Heads Voice Head Scaling (only active when BomBom-TalkingHeads is installed). Turning this OFF disables all Realistic Masked visual effects at once." +
-                "\n[中文] 拟真假人总开关（仅客户端视觉，默认 false）：关闭时停用全部拟真假人视觉效果；开启总开关后，下方三级子开关默认全部开启——① 服饰与宇航服模仿、② 头顶显示玩家名字、③ 兼容 Talking Heads 说话头部缩放（未安装 Talking Heads 时自动不生效）。");
-            SkinwalkerLogger.Log($"EnableRealisticMasked; VALUE LOADED FROM CONFIG: {EnableRealisticMasked.Value}");
+            // Consume old entries once. Bind uses the persisted new value on subsequent loads.
+            bool Legacy(string key)
+            {
+                var entry = configFile.Bind(MASKED_MIMICRY, key, true, "Legacy 2.3.3 preference");
+                bool value = entry.Value;
+                configFile.Remove(entry.Definition);
+                return value;
+            }
 
-            MaskedMimicPlayerCosmetics = configFile.Bind(
-                MASKED_MIMICRY,
-                "Masked Mimic Player Cosmetics",
-                DEFAULT_MASKED_MIMIC_COSMETICS,
-                "Sub-option 1 of 'Enable Realistic Masked' (default true; client-side visual; takes effect only when 'Enable Realistic Masked' is true). Both naturally spawned and player-converted Masked enemies mimic a real connected player's cosmetics (compatible with MoreCompany, MoreCompanyCosmetics, and third-party bone-attached cosmetic mods)." +
-                "\n[中文] 【拟真假人子开关 1 · 服饰】假人模仿玩家妆容（仅客户端视觉，默认 true，需开启总开关 Enable Realistic Masked 生效）：开启后，自然生成与玩家转化产生的假人都会模仿房内真实玩家的装饰妆容（兼容 MoreCompany 及第三方骨骼挂件装饰 Mod）；关闭后恢复原版或其他 Mod 默认外观，对后续生成的假人生效。");
-            SkinwalkerLogger.Log($"MaskedMimicPlayerCosmetics; VALUE LOADED FROM CONFIG: {MaskedMimicPlayerCosmetics.Value}");
-
-            MaskedMimicMatchSuit = configFile.Bind(
-                MASKED_MIMICRY,
-                "Masked Match Player Suit",
-                DEFAULT_MASKED_MATCH_SUIT,
-                "Sub-option under Cosmetics (default true; client-side visual; takes effect only when 'Enable Realistic Masked' and 'Masked Mimic Player Cosmetics' are both true). Naturally spawned Masked enemies also wear the mimicked player's suit (compatible with More_Suits). Set false if you prefer MaskFixes/vanilla random suits." +
-                "\n[中文] 【拟真假人子开关 1 · 宇航服】假人同步模仿玩家宇航服（默认 true，需同时开启总开关与 Masked Mimic Player Cosmetics 生效）：开启后自然生成的假人会穿上所模仿玩家的宇航服（兼容 More_Suits）；若希望保留原版或 MaskFixes 的随机宇航服可单独关闭。");
-            SkinwalkerLogger.Log($"MaskedMimicMatchSuit; VALUE LOADED FROM CONFIG: {MaskedMimicMatchSuit.Value}");
-
-            ShowMaskedPlayerNames = configFile.Bind(
-                MASKED_MIMICRY,
-                "Show Player Name Above Masked",
-                DEFAULT_SHOW_MASKED_PLAYER_NAMES,
-                "Sub-option 2 of 'Enable Realistic Masked' (default true; client-side visual; takes effect only when 'Enable Realistic Masked' is true). Shows the mimicked player's name above each Masked enemy's head (24m range with line-of-sight occlusion). Converted Masked enemies use their real mimickingPlayer; naturally spawned ones use the same stable player mapping as cosmetic mimicry." +
-                "\nThe label is local-only and does not enter masked.meshRenderers." +
-                "\n[中文] 【拟真假人子开关 2 · 名字】假人头顶显示玩家名字（仅客户端视觉，默认 true，需开启总开关 Enable Realistic Masked 生效）：在假人头顶显示其所模仿玩家的名字（支持 24m 距离与视线遮挡防隔墙透视）；玩家转化假人使用实际 mimickingPlayer，自然生成假人沿用与妆容模仿相同的稳定玩家映射。名牌仅本机可见，不写入假人渲染器列表。");
-            SkinwalkerLogger.Log($"ShowMaskedPlayerNames; VALUE LOADED FROM CONFIG: {ShowMaskedPlayerNames.Value}");
+            bool save = configFile.SaveOnConfigSet;
+            configFile.SaveOnConfigSet = false;
+            try
+            {
+                bool names = Legacy("Show Player Name Above Masked");
+                bool appearance = Legacy("Masked Mimic Player Cosmetics");
+                Legacy("Masked Match Player Suit"); // Suit follows the appearance group now.
+                EnableRealisticMasked = configFile.Bind(MASKED_MIMICRY, "Enable Realistic Masked",
+                    DEFAULT_ENABLE_REALISTIC_MASKED,
+                    "Realistic Masked master switch. Local visuals only.\n[中文] 拟真假人总开关。默认关闭，开启后可分别控制名字模拟与外观模拟，仅影响本机画面。");
+                ShowMaskedPlayerNames = configFile.Bind(MASKED_MIMICRY, "Name Simulation - 名字模拟",
+                    names,
+                    "Show the copied player's name within 24 m and in line of sight.\n[中文] 拟真假人 · 名字模拟。显示模仿对象的名字，受 24 米距离与视线遮挡限制。");
+                MaskedMimicPlayerCosmetics = configFile.Bind(MASKED_MIMICRY, "Appearance Simulation - 外观模拟",
+                    appearance,
+                    "Copy suit and accessories, hide both masks and suppress the reaching pose together.\n[中文] 拟真假人 · 外观模拟。同步宇航服与饰品、隐藏面具和眼光、禁止追逐抬手。关闭后恢复，不影响攻击判定。");
+                MaskedMimicMatchSuit = MaskedMimicPlayerCosmetics; // Alias for older integrations, no separate setting.
+            }
+            finally
+            {
+                configFile.SaveOnConfigSet = save;
+                if (save) configFile.Save();
+            }
 
             MaskedVoiceHeadScale = configFile.Bind(
                 MASKED_MIMICRY,
                 "Masked Voice Head Scale",
                 DEFAULT_MASKED_VOICE_HEAD_SCALE,
-                "Sub-option 3 of 'Enable Realistic Masked' (default true; client-side visual; takes effect ONLY when 'Enable Realistic Masked' is true AND BomBom-TalkingHeads is installed). While SkinwalkersCompat plays a mimicked voice clip on a Masked enemy, smoothly scales its spine.004 head bone from live speech amplitude, synced to Talking Heads' ScaleSpeed & AmplitudeMultiplier. Automatically inactive when Talking Heads is not installed." +
-                "\n[中文] 【拟真假人子开关 3 · 兼容 Talking Heads】假人模仿语音时头部缩放（仅客户端视觉，默认 true，需开启总开关且已安装 BomBom-TalkingHeads 才生效；未安装时自动不生效）：检测到 Talking Heads 后，假人播放拟声时会同步其缩放速率与倍率，按实时语音振幅平滑放大并复原 spine.004 头部骨骼，不修改真人头部，也不联机同步缩放。");
+                "Appearance option of 'Enable Realistic Masked' (default true; client-side visual; takes effect ONLY when 'Enable Realistic Masked' is true AND BomBom-TalkingHeads is installed). While SkinwalkersCompat plays a mimicked voice clip on a Masked enemy, smoothly scales its spine.004 head bone from live speech amplitude, synced to Talking Heads' ScaleSpeed & AmplitudeMultiplier. Automatically inactive when Talking Heads is not installed." +
+                "\n[中文] 【拟真假人 · 外观模拟 · 兼容 Talking Heads】假人模仿语音时头部缩放（仅客户端视觉，默认 true，需开启总开关且已安装 BomBom-TalkingHeads 才生效；未安装时自动不生效）：检测到 Talking Heads 后，假人播放拟声时会同步其缩放速率与倍率，按实时语音振幅平滑放大并复原 spine.004 头部骨骼，不修改真人头部，也不联机同步缩放。");
             SkinwalkerLogger.Log($"MaskedVoiceHeadScale; VALUE LOADED FROM CONFIG: {MaskedVoiceHeadScale.Value}");
 
             MaskedVoiceHeadScaleStrength = configFile.Bind(

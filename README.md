@@ -1,7 +1,7 @@
 <h1 align="center">SkinwalkersCompat（拟声怪 V81 兼容重制版）</h1>
 
 <p align="center">
-  <img alt="Version 2.3.3" src="https://img.shields.io/badge/Version-2.3.3-E35B18?style=flat-square&labelColor=24282C">
+  <img alt="Version 2.3.4" src="https://img.shields.io/badge/Version-2.3.4-E35B18?style=flat-square&labelColor=24282C">
   <img alt="Lethal Company V81" src="https://img.shields.io/badge/Lethal%20Company-V81-E35B18?style=flat-square&labelColor=24282C">
   <img alt="BepInEx 5" src="https://img.shields.io/badge/BepInEx-5-526D82?style=flat-square&labelColor=24282C">
   <img alt="Hybrid Sync / Client-Side" src="https://img.shields.io/badge/Sync-Hybrid%20%2F%20Client--Side-2F8F6B?style=flat-square&labelColor=24282C">
@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <strong>怪物学会了模仿你队友的声音——更清晰、全员同步听见、不伤硬盘，还内置可选的「拟真假人」模式。</strong><br>
-  The monsters mimic your friends' voices — crisp 48kHz synced audio, zero-disk capture, loudness balancing, and an optional Realistic Masked mode.
+  <strong>怪物会用队友的声音喊你。开启「拟真假人」后，假人还能穿上同一名队友的衣服，显示他的名字，藏起面具，追逐时也不再抬手。</strong><br>
+  Monsters replay your crew’s voices. Enable Realistic Masked to copy a teammate’s name and outfit, hide the mask and keep the enemy’s arms down during a chase.
 </p>
 
-> **[免费获取 2.3.3 对应源码和构建说明 · Free source and build files](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.3)** · AGPL-3.0 · [ZIP](https://github.com/AlanCratys/SkinwalkersCompat/archive/refs/tags/v2.3.3.zip)
+> **[2.3.4 免费源码和构建说明 · Corresponding source and build files](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.4)** · AGPL-3.0 · [ZIP](https://github.com/AlanCratys/SkinwalkersCompat/archive/refs/tags/v2.3.4.zip)
 >
 > 房主请在开局前将此链接和语音说明提供给所有参与者，包括未安装模组的队友。Hosts should share this link and the voice notice with everyone before play, including players without the mod.
 
@@ -42,14 +42,12 @@
 
 ### 拟真假人（Realistic Masked）
 
-觉得普通假人（面具人）一眼就能看穿？`[Masked Mimicry]` 提供了独立的 **拟真假人总开关（`Enable Realistic Masked`，默认关闭 `false`）**，仅影响本机视觉、零网络同步负担。开启总开关后，下方三项子开关默认全部开启，也可按需单独开关：
+在 **Masked Mimicry** 中开启 **Enable Realistic Masked**。总开关默认关闭，下面两个板块默认开启，也可以单独选择。
 
-1. **服饰与宇航服模仿（`Masked Mimic Player Cosmetics` & `Masked Match Player Suit`，默认 `true`）**
-   自然生成与玩家转化的假人都会偷穿真实队友的饰品与宇航服（兼容 `MoreCompany`、`More_Suits` 及第三方骨骼挂件装饰 Mod）。
-2. **头顶显示玩家名字（`Show Player Name Above Masked`，默认 `true`）**
-   假人头顶显示其模仿队友的名字，支持 24m 距离裁剪与墙体/门视线遮挡（防隔墙透视），并自动避开头饰与说话缩放。
-3. **兼容 Talking Heads 说话头部缩放（`Masked Voice Head Scale`，默认 `true`；未安装 Talking Heads 时不生效）**
-   仅在检测到 `BomBom-TalkingHeads` 时自动激活，同步其缩放速率与倍率；假人播放模仿语音时头部随真实语音振幅平滑放大，播完自动复原。未安装 Talking Heads 时保持静默不生效，也不会改动真人头部。
+1. **名字模拟**　显示被模仿玩家的名字，限 24 米内并受视线遮挡。自然生成的假人固定模仿一名队友，转化的假人优先使用原玩家。
+2. **外观模拟**　使用同一名玩家的宇航服和饰品，隐藏面具与眼部发光，取消追逐时向前伸手的姿势。安装 Talking Heads 后可选说话头部缩放。
+
+以上仅改变本机画面，不修改攻击判定或联机消息。升级保留旧名字与妆容开关，原宇航服开关并入外观模拟。下图为旧版效果。
 
 ![拟真假人：宇航服 + MoreCompany 饰品 + 头顶玩家名](https://raw.githubusercontent.com/AlanCratys/SkinwalkersCompat/main/docs/images/masked-cosmetics-name.png)
 *开启总开关后，假人自动穿上队友的宇航服与 MoreCompany 头饰，并在头顶清晰显示对应玩家名。*
@@ -74,11 +72,10 @@
 | `[Voice Settings]` | `Use Opus Sync Codec` | `true` | 优先用内置 48 kHz Opus 压缩同步语音（关闭则改用无损 Delta-PCM） |
 | `[Voice Settings]` | `In-Memory Voice Capture` | `true` | 内存直采队友语音，零临时 `.wav` 写盘 |
 | `[Voice Settings]` | `Normalize Recorded Voices` | `true` | 自动去喷麦、平衡响度并柔和防破音 |
-| `[Masked Mimicry]` | **`Enable Realistic Masked`** | **`false`** | **拟真假人总开关**：关闭时停用全部拟真假人效果；开启后下方三项子开关默认全部开启 |
-| `[Masked Mimicry]` | `Masked Mimic Player Cosmetics` | `true` | **子开关 1 · 服饰**：模仿队友妆容装饰（兼容 `MoreCompany` 等，需总开关开启） |
-| `[Masked Mimicry]` | `Masked Match Player Suit` | `true` | **子开关 1 · 宇航服**：自然假人同步穿对应队友宇航服（兼容 `More_Suits`） |
-| `[Masked Mimicry]` | `Show Player Name Above Masked` | `true` | **子开关 2 · 名字**：假人头顶显示映射玩家名（24m + 视线遮挡，需总开关开启） |
-| `[Masked Mimicry]` | `Masked Voice Head Scale` | `true` | **子开关 3 · Talking Heads**：假人说话头部缩放（需总开关开启且安装 Talking Heads 才生效） |
+| [Masked Mimicry] | Enable Realistic Masked | false | 拟真假人总开关，控制下方两个板块。 |
+| [Masked Mimicry] | Name Simulation - 名字模拟 | true | 显示模仿对象的名字。 |
+| [Masked Mimicry] | Appearance Simulation - 外观模拟 | true | 服装、饰品、隐藏面具和禁止追逐抬手一起生效。 |
+| [Masked Mimicry] | Masked Voice Head Scale | true | 外观模拟下的 Talking Heads 联动，未安装时不生效。 |
 | `[Masked Mimicry]` | `Masked Voice Head Scale Strength` | `2.5` | 说话缩放强度系数（`0`~`10`，`2.5` 即与 Talking Heads 倍率 1:1 同步） |
 | `[Masked Mimicry]` | `Masked Voice Head Scale Max` | `0.8` | 最大额外缩放量（`0`~`2`，`0.8` 即最多放大到 1.8 倍） |
 | `[Monster Voices]` | 原版怪物开关 / 模组怪黑白名单 | — | 单独开关 32 种 V81 原版怪，或用逗号指定模组怪白/黑名单 |
@@ -123,14 +120,12 @@
 
 ### Realistic Masked
 
-Want Masked enemies to blend right in with your crew? `[Masked Mimicry]` provides a client-side **Master Switch (`Enable Realistic Masked`, default `false`)** with zero network overhead. Turning it ON automatically enables three default-`true` sub-switches, each individually toggleable:
+Enable **Enable Realistic Masked** under **Masked Mimicry**. The master switch is off by default. With both groups on, a Masked enemy takes a single crewmate's identity. Changes are local and do not change attacks or networking.
 
-1. **Cosmetics & Suit Mimicry (`Masked Mimic Player Cosmetics` & `Masked Match Player Suit`, default `true`)**
-   Both naturally spawned and player-converted Masked enemies mimic connected crewmates' cosmetics (`MoreCompany` & 3rd-party bone-attached mods) and suits (`More_Suits`).
-2. **Overhead Player Name (`Show Player Name Above Masked`, default `true`)**
-   Displays the mapped crewmate's name above each Masked enemy with 24m range & line-of-sight occlusion (no wallhacks), automatically clearing tall hats and head scaling.
-3. **Talking Heads Compatibility (`Masked Voice Head Scale`, default `true`; inactive if Talking Heads is absent)**
-   Activates **only when `BomBom-TalkingHeads` is installed**, mirroring its live `ScaleSpeed` and `AmplitudeMultiplier` so mimicked speech smoothly scales the Masked's head bone and restores it afterward. Automatically does nothing when Talking Heads is not installed.
+1. **Name Simulation** displays that crewmate's name within 24 m and in line of sight.
+2. **Appearance Simulation** matches the suit and accessories, hides the mask and eye glow, and suppresses the raised-arm chase pose. Talking Heads scaling is an optional effect within this group.
+
+The name and cosmetic preferences carry over from earlier versions. The separate suit toggle is retired. Screenshots below show the previous build.
 
 ![Realistic Masked: Suit + MoreCompany Cosmetics + Overhead Name](https://raw.githubusercontent.com/AlanCratys/SkinwalkersCompat/main/docs/images/masked-cosmetics-name.png)
 *With the master switch ON, Masked enemies wear mimicked suits and MoreCompany cosmetics with the mapped player's name floating cleanly above.*
@@ -155,11 +150,10 @@ Edit via your mod manager or `BepInEx/config/ALAN_TEAM.SkinwalkersCompat.cfg`:
 | `[Voice Settings]` | `Use Opus Sync Codec` | `true` | Use built-in 48 kHz Opus compression for v3 sync (falls back to lossless Delta-PCM if off) |
 | `[Voice Settings]` | `In-Memory Voice Capture` | `true` | Capture teammate voices in memory without writing temp `.wav` files |
 | `[Voice Settings]` | `Normalize Recorded Voices` | `true` | High-pass rumble removal, RMS loudness balancing, and soft-clip limiting |
-| `[Masked Mimicry]` | **`Enable Realistic Masked`** | **`false`** | **Master switch**: OFF disables all Realistic Masked visuals; ON enables all 3 sub-switches below by default |
-| `[Masked Mimicry]` | `Masked Mimic Player Cosmetics` | `true` | **Sub-option 1 (Cosmetics)**: mimic crewmates' cosmetics (`MoreCompany` & 3rd-party; requires Master ON) |
-| `[Masked Mimicry]` | `Masked Match Player Suit` | `true` | **Sub-option 1 (Suit)**: naturally spawned Masked enemies match the mimicked player's suit (`More_Suits`) |
-| `[Masked Mimicry]` | `Show Player Name Above Masked` | `true` | **Sub-option 2 (Name)**: show the mapped player's name above each Masked (24m + LOS; requires Master ON) |
-| `[Masked Mimicry]` | `Masked Voice Head Scale` | `true` | **Sub-option 3 (Talking Heads)**: scale Masked head on mimicked speech (requires Master ON + Talking Heads installed) |
+| [Masked Mimicry] | Enable Realistic Masked | false | Local master switch for both groups. |
+| [Masked Mimicry] | Name Simulation - 名字模拟 | true | Copy the same crewmate's name. |
+| [Masked Mimicry] | Appearance Simulation - 外观模拟 | true | Copy suit and cosmetics, hide the mask and suppress reaching. |
+| [Masked Mimicry] | Masked Voice Head Scale | true | Optional Talking Heads integration under appearance. |
 | `[Masked Mimicry]` | `Masked Voice Head Scale Strength` | `2.5` | Relative speech-scaling strength (`0`–`10`; `2.5` = 1:1 with Talking Heads' `AmplitudeMultiplier`) |
 | `[Masked Mimicry]` | `Masked Voice Head Scale Max` | `0.8` | Maximum extra scale (`0`–`2`; `0.8` means at most 1.8x original size) |
 | `[Monster Voices]` | Vanilla toggles / Whitelist & Blacklist | — | Toggle any of the 32 V81 vanilla enemies or filter modded enemies by name |
@@ -194,4 +188,4 @@ Edit via your mod manager or `BepInEx/config/ALAN_TEAM.SkinwalkersCompat.cfg`:
 
 Get everyone's consent before enabling this mod. Local playback may include unmodded teammates. Clips are normally buffered in memory for mimicry. With sync enabled, clients can upload clips to the host, which can relay them to compatible clients. Recipients can retain copies. Disable `Sync With Host` on clients or `Sync Voice Playback` on hosts to stop the respective sync. Local capture may continue. To prevent capture by this mod, everyone should disable it and restart. Returning to the main menu or destroying the component clears the local mod cache. With memory capture off, diagnostic WAV files may remain in `Dissonance_Diagnostics` after a crash or failed deletion. Check after quitting. Keep LICENSE, NOTICE.md and this README with the free source link when repackaging.
 
-[完整对应源码与构建说明 · Corresponding source and build files · v2.3.3](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.3)
+[完整对应源码与构建说明 · Corresponding source and build files · v2.3.4](https://github.com/AlanCratys/SkinwalkersCompat/tree/v2.3.4)

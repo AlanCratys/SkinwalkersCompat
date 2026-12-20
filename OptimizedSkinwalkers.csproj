@@ -6,7 +6,7 @@
     <RootNamespace>SkinwalkersCompat</RootNamespace>
     <Authors>AlanCratys (ALAN_TEAM)</Authors>
     <Description>SkinwalkersCompat - Lethal Company V81 compatible voice-mimicking mod with host config sync and modded enemy whitelist/blacklist</Description>
-    <Version>2.3.3</Version>
+    <Version>2.3.4</Version>
     <LangVersion>latest</LangVersion>
     <GameDir Condition="'$(GameDir)' == ''">D:\STEAM\steamapps\common\Lethal Company</GameDir>
     <ManagedDir>$(GameDir)\Lethal Company_Data\Managed</ManagedDir>
@@ -46,6 +46,7 @@
       <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="UnityEngine.AnimationModule" HintPath="$(ManagedDir)\UnityEngine.AnimationModule.dll" Private="false" />
     <Reference Include="UnityEngine.AudioModule">
       <HintPath>$(ManagedDir)\UnityEngine.AudioModule.dll</HintPath>
       <Private>false</Private>

@@ -1,4 +1,4 @@
-# SkinwalkersCompat 2.3.3
+# SkinwalkersCompat 2.3.4
 
 Use the .NET 8 SDK, a locally installed copy of Lethal Company V81 and BepInEx 5.4.2100. Set GameDir to the folder containing the game executable and BepInExCoreDir to the BepInEx core directory. These external dependencies are not bundled.
 

@@ -147,7 +147,7 @@ namespace SkinwalkersCompat
 
         private static bool IsHeadScaleEnabled()
         {
-            return IsMasterEnabled() &&
+            return MaskedCosmeticMimicry.IsEnabled() &&
                    SkinwalkerConfig.MaskedVoiceHeadScale != null &&
                    SkinwalkerConfig.MaskedVoiceHeadScale.Value;
         }
@@ -533,7 +533,7 @@ namespace SkinwalkersCompat
                     return;
                 }
 
-                PlayerControllerB target = MaskedCosmeticMimicry.SelectTargetPlayer(masked);
+                PlayerControllerB target = MaskedCosmeticMimicry.GetPresentationTarget(masked);
                 string username = target != null ? target.playerUsername : null;
                 if (string.IsNullOrWhiteSpace(username))
                 {
@@ -595,7 +595,8 @@ namespace SkinwalkersCompat
                 try
                 {
                     // TextMeshPro is a MaskableGraphic and therefore requires a RectTransform from creation.
-                    GameObject labelObject = new("SkinwalkersCompat_MaskedNameLabel", typeof(RectTransform));
+                    // Use the player-name convention so localization skips real usernames.
+                    GameObject labelObject = new("PlayerNameText", typeof(RectTransform));
                     TextMeshPro label = labelObject.AddComponent<TextMeshPro>();
                     TMP_FontAsset font = ResolvePlayerNameFont();
                     if (font != null)
