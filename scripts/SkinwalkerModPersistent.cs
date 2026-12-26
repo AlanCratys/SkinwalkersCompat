@@ -1,10 +1,12 @@
 ﻿namespace SkinwalkersCompat
 {
     using Dissonance.Config;
+    using GameNetcodeStuff;
     using System;
     using System.Collections;
     using System.Collections.Generic;
     using System.IO;
+    using Unity.Netcode;
     using UnityEngine;
     using UnityEngine.Networking;
     using static UnityEngine.Networking.UnityWebRequest;
@@ -17,9 +19,30 @@
         private const long MAX_VALID_WAV_BYTES = 2_600_000;
         private const float MIN_AUDIBLE_PEAK = 0.015f;
         private const int SILENCE_SAMPLE_WINDOW = 4096;
+        private const float DESTROY_SWEEP_INTERVAL = 0.5f;
 
-        private readonly List<AudioClip> cachedRecordedAudio = new();
+        private struct PendingUploadEntry
+        {
+            public AudioClip Clip;
+            public ulong SpeakerClientId;
+            public bool IsHostSpeaker;
+        }
+
+        private readonly struct ScheduledClipDestroy
+        {
+            public readonly AudioClip Clip;
+            public readonly float DestroyAtRealtime;
+
+            public ScheduledClipDestroy(AudioClip clip, float destroyAtRealtime)
+            {
+                Clip = clip;
+                DestroyAtRealtime = destroyAtRealtime;
+            }
+        }
+
+        private readonly VoiceClipPool<AudioClip> recordedVoicePool = new(MAX_CACHED_AUDIO);
         private readonly List<AudioClip> cachedCustomAudio = new();
+        private readonly List<ScheduledClipDestroy> scheduledDestroyClips = new();
         private readonly HashSet<Type> loggedModdedEnemyTypes = new();
         private readonly HashSet<string> inFlightAudioPaths = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> failedAudioPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -27,12 +50,12 @@
         private RoundManager roundManager;
         private int recordingGeneration;
         private DateTime discardBeforeUtc;
-        private AudioClip pendingUploadClip;
+        private PendingUploadEntry pendingUpload;
 
-        private bool isCleaningAudioCache;
         private bool recordingEnabled;
         private bool activeInMemoryCapture;
         private float nextStaleDrainTime;
+        private float nextDestroySweepTime;
         private const float STALE_SESSION_DRAIN_INTERVAL = 2f;
 
         private string recordedAudioFolderPath;
@@ -110,25 +133,26 @@
                 else if (Time.realtimeSinceStartup > nextTimeToCheckFolder)
                 {
                     nextTimeToCheckFolder = Time.realtimeSinceStartup + folderScanRate;
-                    ScanThenCacheWavFiles(recordedAudioFolderPath, cachedRecordedAudio, true);
+                    ScanThenCacheWavFiles(recordedAudioFolderPath, null, true);
                 }
             }
 
-            if (pendingUploadClip != null)
+            if (pendingUpload.Clip != null)
             {
                 if (SkinwalkerNetworkManager.Instance is { IsHostSession: false, IsHostSyncedPlaybackActive: true } netManager)
                 {
-                    if (netManager.TryUploadRecordedClipToHost(pendingUploadClip))
+                    if (netManager.TryUploadRecordedClipToHost(pendingUpload.Clip, pendingUpload.SpeakerClientId, pendingUpload.IsHostSpeaker))
                     {
-                        pendingUploadClip = null;
+                        pendingUpload = default;
                     }
                 }
                 else
                 {
-                    pendingUploadClip = null;
+                    pendingUpload = default;
                 }
             }
 
+            SweepScheduledClipDestroys(destroyAll: false);
             HandleRoundManagerState();
             HandleSkinwalkerBehaviour();
         }
@@ -138,8 +162,20 @@
             if (Instance == this)
             {
                 DisableRecording();
+                ClearCache();
                 Instance = null;
             }
+        }
+
+        internal void NotifyConfigChanged()
+        {
+            skinwalkerCheckedCount = -1;
+            nextTimeToCheckEnemies = 0f;
+        }
+
+        public bool IsEnemyCurrentlyEnabled(EnemyAI enemy)
+        {
+            return IsEnemyEnabled(enemy);
         }
 
         private void OnApplicationQuit()
@@ -365,7 +401,8 @@
             }
 
             bool normalize = SkinwalkerConfig.NormalizeRecordedVoices == null || SkinwalkerConfig.NormalizeRecordedVoices.Value;
-            if (!VoiceAudioProcessor.TryProcessRecordedMono(captured.Samples, captured.SampleRate, normalize, out float[] processed) ||
+            float minDuration = GetConfiguredMinVoiceDuration();
+            if (!VoiceAudioProcessor.TryProcessRecordedMono(captured.Samples, captured.SampleRate, normalize, out float[] processed, minDuration) ||
                 processed == null ||
                 processed.Length == 0)
             {
@@ -384,32 +421,132 @@
                 return;
             }
 
-            RegisterRecordedClip(clip);
-            SkinwalkerLogger.Log($"Captured in-memory voice clip (speaker={captured.SpeakerName}, rate={captured.SampleRate}, rawSamples={captured.Samples.Length}, processedSamples={processed.Length}, cacheCount={cachedRecordedAudio.Count})");
+            string speakerKey = ResolveCapturedSpeakerKey(captured.SpeakerName, out ulong speakerClientId, out bool isHostSpeaker);
+            RegisterRecordedClip(clip, speakerKey, speakerClientId, isHostSpeaker);
+            SkinwalkerLogger.LogVerbose(
+                $"Captured in-memory voice clip (speaker={captured.SpeakerName}, key={speakerKey}, host={isHostSpeaker}, rate={captured.SampleRate}, rawSamples={captured.Samples.Length}, processedSamples={processed.Length}, cacheCount={recordedVoicePool.TotalCount}, speakers={recordedVoicePool.SpeakerBucketCount})");
         }
 
-        private void RegisterRecordedClip(AudioClip audioClip)
+        private static float GetConfiguredMinVoiceDuration()
+        {
+            return SkinwalkerConfig.MinVoiceClipDuration != null
+                ? Mathf.Clamp(SkinwalkerConfig.MinVoiceClipDuration.Value, 0.35f, 2.5f)
+                : VoiceAudioProcessor.DEFAULT_MIN_DURATION_SECONDS;
+        }
+
+        private static string ResolveCapturedSpeakerKey(string dissonanceSpeakerName, out ulong speakerClientId, out bool isHostSpeaker)
+        {
+            speakerClientId = ulong.MaxValue;
+            isHostSpeaker = false;
+
+            if (!string.IsNullOrWhiteSpace(dissonanceSpeakerName))
+            {
+                PlayerControllerB[] players = StartOfRound.Instance != null ? StartOfRound.Instance.allPlayerScripts : null;
+                if (players != null)
+                {
+                    for (int i = 0; i < players.Length; i++)
+                    {
+                        PlayerControllerB player = players[i];
+                        if (player == null || player.voicePlayerState == null)
+                        {
+                            continue;
+                        }
+
+                        if (string.Equals(player.voicePlayerState.Name, dissonanceSpeakerName, StringComparison.Ordinal))
+                        {
+                            speakerClientId = player.playerClientId;
+                            isHostSpeaker = player.playerClientId == 0UL ||
+                                            player.actualClientId == NetworkManager.ServerClientId;
+                            return VoiceClipPool<AudioClip>.MakePlayerKey(speakerClientId);
+                        }
+                    }
+                }
+
+                return VoiceClipPool<AudioClip>.MakeDissonanceKey(dissonanceSpeakerName);
+            }
+
+            return VoiceClipPool<AudioClip>.UnknownSpeakerKey;
+        }
+
+        private string ResolvePreferredSpeakerKeyForEnemy(EnemyAI enemy)
+        {
+            if (enemy is not MaskedPlayerEnemy masked)
+            {
+                return null;
+            }
+
+            if (SkinwalkerConfig.MatchMimickedPlayerVoice != null && !SkinwalkerConfig.MatchMimickedPlayerVoice.Value)
+            {
+                return null;
+            }
+
+            PlayerControllerB target = MaskedCosmeticMimicry.GetPresentationTarget(masked);
+            if (target == null)
+            {
+                return null;
+            }
+
+            string playerKey = VoiceClipPool<AudioClip>.MakePlayerKey(target.playerClientId);
+            if (recordedVoicePool.GetSpeakerClipCount(playerKey) > 0)
+            {
+                return playerKey;
+            }
+
+            if (target.voicePlayerState != null && !string.IsNullOrWhiteSpace(target.voicePlayerState.Name))
+            {
+                string dissKey = VoiceClipPool<AudioClip>.MakeDissonanceKey(target.voicePlayerState.Name);
+                if (recordedVoicePool.GetSpeakerClipCount(dissKey) > 0)
+                {
+                    return dissKey;
+                }
+            }
+
+            return null;
+        }
+
+        private void RegisterRecordedClip(AudioClip audioClip, string speakerKey, ulong speakerClientId, bool isHostSpeaker)
         {
             if (audioClip == null)
             {
                 return;
             }
 
-            cachedRecordedAudio.Add(audioClip);
+            recordedVoicePool.Add(audioClip, speakerKey, out AudioClip evicted);
+            DestroyEvictedClip(evicted);
 
             if (SkinwalkerNetworkManager.Instance is { IsHostSession: false, IsHostSyncedPlaybackActive: true } netManager)
             {
-                if (!netManager.TryUploadRecordedClipToHost(audioClip))
+                if (!netManager.TryUploadRecordedClipToHost(audioClip, speakerClientId, isHostSpeaker))
                 {
-                    pendingUploadClip = audioClip;
+                    // Prioritize Host's own voice in the pending upload slot so non-Host captures never overwrite it.
+                    if (pendingUpload.Clip == null || isHostSpeaker || !pendingUpload.IsHostSpeaker)
+                    {
+                        pendingUpload = new PendingUploadEntry
+                        {
+                            Clip = audioClip,
+                            SpeakerClientId = speakerClientId,
+                            IsHostSpeaker = isHostSpeaker
+                        };
+                    }
                 }
-                TrimSyncedClientFallbackCache();
+
+                recordedVoicePool.TrimTo(MAX_SYNCED_CLIENT_FALLBACK_CLIPS, DestroyEvictedClip);
+            }
+        }
+
+        private void DestroyEvictedClip(AudioClip clip)
+        {
+            if (clip == null)
+            {
+                return;
             }
 
-            if (!isCleaningAudioCache && cachedRecordedAudio.Count > MAX_CACHED_AUDIO)
+            if (ReferenceEquals(clip, pendingUpload.Clip))
             {
-                StartCoroutine(CleanAudioCache());
+                pendingUpload = default;
             }
+
+            Destroy(clip);
         }
 
         private void ScanThenCacheWavFiles(string path, List<AudioClip> cacheList, bool deleteAfterCaching)
@@ -803,19 +940,20 @@
                         {
                             if (!deleteAfterCaching)
                             {
-                                referencedList.Add(audioClip);
+                                referencedList?.Add(audioClip);
                             }
                             else if (audioClip.length > 0.9f && HasAudibleSignal(audioClip))
                             {
                                 AudioClip clipToCache = audioClip;
                                 bool normalize = SkinwalkerConfig.NormalizeRecordedVoices == null || SkinwalkerConfig.NormalizeRecordedVoices.Value;
-                                if (normalize && VoiceAudioProcessor.TryProcessRecordedClip(audioClip, true, out AudioClip processedClip) && processedClip != null)
+                                float minDur = GetConfiguredMinVoiceDuration();
+                                if (normalize && VoiceAudioProcessor.TryProcessRecordedClip(audioClip, true, out AudioClip processedClip, minDur) && processedClip != null)
                                 {
                                     Destroy(audioClip);
                                     clipToCache = processedClip;
                                 }
 
-                                RegisterRecordedClip(clipToCache);
+                                RegisterRecordedClip(clipToCache, "legacy_wav", ulong.MaxValue, false);
                             }
                             else
                             {
@@ -837,11 +975,6 @@
 
                 // Spread multi-file decoding across frames to avoid main-thread hitches.
                 yield return null;
-            }
-
-            if (!isCleaningAudioCache && cachedRecordedAudio.Count > MAX_CACHED_AUDIO)
-            {
-                StartCoroutine(CleanAudioCache());
             }
         }
 
@@ -888,60 +1021,82 @@
 
         public bool TryGetSample(out AudioClip audioClip)
         {
-            return TryGetSample(out audioClip, out _);
+            return TryGetSampleForEnemy(null, out audioClip, out _);
         }
 
         public bool TryGetSample(out AudioClip audioClip, out bool shouldDestroyAfterPlay)
         {
+            return TryGetSampleForEnemy(null, out audioClip, out shouldDestroyAfterPlay);
+        }
+
+        public bool TryGetSampleForEnemy(EnemyAI enemy, out AudioClip audioClip, out bool shouldDestroyAfterPlay)
+        {
             audioClip = null;
             shouldDestroyAfterPlay = false;
-            List<AudioClip> chosenList;
-            bool removeOncePlayed;
+            bool useRecorded;
 
             if (IsVoiceRecordingEnabled && AreCustomSoundsEnabled)
             {
                 float random = UnityEngine.Random.Range(SkinwalkerConfig.CUSTOM_SOUND_FREQUENCY_MIN, SkinwalkerConfig.CUSTOM_SOUND_FREQUENCY_MAX + 1);
-                removeOncePlayed = random > SkinwalkerConfig.CustomSoundFrequency.Value;
-                chosenList = removeOncePlayed ? cachedRecordedAudio : cachedCustomAudio;
+                useRecorded = random > SkinwalkerConfig.CustomSoundFrequency.Value;
 
-                if (chosenList.Count == 0)
+                if (useRecorded && recordedVoicePool.TotalCount == 0 && cachedCustomAudio.Count > 0)
                 {
-                    removeOncePlayed = !removeOncePlayed;
-                    chosenList = removeOncePlayed ? cachedRecordedAudio : cachedCustomAudio;
+                    useRecorded = false;
+                }
+                else if (!useRecorded && cachedCustomAudio.Count == 0 && recordedVoicePool.TotalCount > 0)
+                {
+                    useRecorded = true;
                 }
             }
             else if (IsVoiceRecordingEnabled)
             {
-                chosenList = cachedRecordedAudio;
-                removeOncePlayed = true;
+                useRecorded = true;
             }
             else
             {
-                chosenList = cachedCustomAudio;
-                removeOncePlayed = false;
+                useRecorded = false;
             }
 
-            if (chosenList.Count == 0)
+            if (useRecorded)
+            {
+                if (recordedVoicePool.TotalCount == 0)
+                {
+                    return false;
+                }
+
+                string preferredKey = ResolvePreferredSpeakerKeyForEnemy(enemy);
+                bool balanced = SkinwalkerConfig.BalancedSpeakerSampling == null ||
+                                SkinwalkerConfig.BalancedSpeakerSampling.Value;
+                if (!recordedVoicePool.TryTake(preferredKey, balanced, max => UnityEngine.Random.Range(0, max), out audioClip, out _) ||
+                    audioClip == null)
+                {
+                    return false;
+                }
+
+                if (ReferenceEquals(audioClip, pendingUpload.Clip))
+                {
+                    pendingUpload = default;
+                }
+
+                shouldDestroyAfterPlay = true;
+                return true;
+            }
+
+            if (cachedCustomAudio.Count == 0)
             {
                 return false;
             }
 
-            int index = UnityEngine.Random.Range(0, chosenList.Count);
-            audioClip = chosenList[index];
-
-            if (removeOncePlayed)
-            {
-                chosenList.RemoveAt(index);
-                shouldDestroyAfterPlay = true;
-            }
-
+            int index = UnityEngine.Random.Range(0, cachedCustomAudio.Count);
+            audioClip = cachedCustomAudio[index];
             if (audioClip == null)
             {
                 SkinwalkerLogger.LogWarning("TryGetSample.audioClip was null");
-                shouldDestroyAfterPlay = false;
                 return false;
             }
 
+            shouldDestroyAfterPlay = false;
             return true;
         }
 
@@ -949,73 +1104,60 @@
         {
             if (clip != null)
             {
-                StartCoroutine(DestroyClipAfterDelay(clip, Mathf.Max(1f, clip.length + 1f)));
+                float destroyAt = Time.realtimeSinceStartup + Mathf.Max(1f, clip.length + 1f);
+                scheduledDestroyClips.Add(new ScheduledClipDestroy(clip, destroyAt));
             }
         }
 
-        private static IEnumerator DestroyClipAfterDelay(AudioClip clip, float delaySeconds)
+        private void SweepScheduledClipDestroys(bool destroyAll)
         {
-            yield return new WaitForSecondsRealtime(delaySeconds);
-            if (clip != null)
+            if (scheduledDestroyClips.Count == 0)
             {
-                Destroy(clip);
+                return;
             }
-        }
 
-        private IEnumerator CleanAudioCache()
-        {
-            isCleaningAudioCache = true;
-
-            while (cachedRecordedAudio.Count > MAX_CACHED_AUDIO)
+            float now = Time.realtimeSinceStartup;
+            if (!destroyAll && now < nextDestroySweepTime)
             {
-                int removeIndex = UnityEngine.Random.Range(0, cachedRecordedAudio.Count);
-                AudioClip clip = cachedRecordedAudio[removeIndex];
-                cachedRecordedAudio.RemoveAt(removeIndex);
-                if (ReferenceEquals(clip, pendingUploadClip)) pendingUploadClip = null;
-                if (clip != null)
+                return;
+            }
+
+            nextDestroySweepTime = now + DESTROY_SWEEP_INTERVAL;
+            for (int i = scheduledDestroyClips.Count - 1; i >= 0; i--)
+            {
+                ScheduledClipDestroy entry = scheduledDestroyClips[i];
+                if (destroyAll || now >= entry.DestroyAtRealtime)
                 {
-                    Destroy(clip);
+                    if (entry.Clip != null)
+                    {
+                        Destroy(entry.Clip);
+                    }
+                    scheduledDestroyClips.RemoveAt(i);
                 }
-                yield return null;
             }
-
-            isCleaningAudioCache = false;
         }
 
         public bool CanAcceptSyncedClip()
         {
-            return cachedRecordedAudio.Count < MAX_CACHED_AUDIO;
+            // Per-speaker fair eviction guarantees client uploads (including the host's own voice)
+            // are never starved when the pool reaches MAX_CACHED_AUDIO.
+            return true;
         }
 
         public void AddSyncedRecordedClip(AudioClip clip)
+        {
+            AddSyncedRecordedClip(clip, null);
+        }
+
+        public void AddSyncedRecordedClip(AudioClip clip, string speakerKey)
         {
             if (clip == null)
             {
                 return;
             }
 
-            cachedRecordedAudio.Add(clip);
-            if (!isCleaningAudioCache && cachedRecordedAudio.Count > MAX_CACHED_AUDIO)
-            {
-                StartCoroutine(CleanAudioCache());
-            }
-        }
-
-        private void TrimSyncedClientFallbackCache()
-        {
-            while (cachedRecordedAudio.Count > MAX_SYNCED_CLIENT_FALLBACK_CLIPS)
-            {
-                AudioClip oldest = cachedRecordedAudio[0];
-                cachedRecordedAudio.RemoveAt(0);
-                if (ReferenceEquals(oldest, pendingUploadClip))
-                {
-                    pendingUploadClip = null;
-                }
-                if (oldest != null)
-                {
-                    Destroy(oldest);
-                }
-            }
+            recordedVoicePool.Add(clip, speakerKey, out AudioClip evicted);
+            DestroyEvictedClip(evicted);
         }
 
         public void ClearCache()
@@ -1023,16 +1165,15 @@
             recordingGeneration++;
             MemoryVoiceCapture.ClearPending(recordingGeneration);
             if (!SkinwalkerConfig.KeepFilesBetweenSessions.Value) discardBeforeUtc = DateTime.UtcNow;
-            pendingUploadClip = null;
-            foreach (AudioClip clip in cachedRecordedAudio)
+            pendingUpload = default;
+            recordedVoicePool.Clear(clip =>
             {
                 if (clip != null)
                 {
                     Destroy(clip);
                 }
-            }
-
-            cachedRecordedAudio.Clear();
+            });
+            SweepScheduledClipDestroys(destroyAll: true);
             failedAudioPaths.Clear();
             loadedRecordedPaths.Clear();
         }

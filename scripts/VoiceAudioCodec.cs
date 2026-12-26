@@ -501,6 +501,14 @@ namespace SkinwalkersCompat
                     outLen = maxOut;
                     wasTruncated = true;
                 }
+
+                // Zero-copy fast path when input is already trimmed mono at target sample rate
+                // (e.g. 48 kHz in-memory captures already trimmed by VoiceAudioProcessor).
+                if (!wasTruncated && trimStart == 0 && outLen == mono.Length)
+                {
+                    return mono;
+                }
+
                 resampled = new float[outLen];
                 Array.Copy(mono, trimStart, resampled, 0, outLen);
             }

@@ -4,8 +4,8 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "ALAN_TEAM"
 name = "SkinwalkersCompat"
-versionNumber = "2.3.4"
-description = "怪物模仿队友语音。可选拟真假人，名字与外观独立设置，换装、隐藏面具和取消抬手同步生效。V81 voice mimicry with synced Opus playback. Realistic Masked copies crew names and outfits, hides masks and lowers arms."
+versionNumber = "2.4.1"
+description = "怪物均衡模仿全队语音，假人声皮一致（外观/名字/语音匹配同一队友），支持48kHz Opus同步、动态距离与旧版混装。V81 voice mimicry with balanced speaker pool, voice-matched Realistic Masked, Opus sync and legacy compat."
 websiteUrl = "https://github.com/AlanCratys/SkinwalkersCompat"
 containsNsfwContent = false
 
@@ -38,4 +38,4 @@ repository = "https://thunderstore.io"
 communities = [ "lethal-company", ]
 
 [publish.categories]
-lethal-company = ["ai-generated",  "mods", "audio", "bepinex", "clientside", "monsters", ]
+lethal-company = ["ai-generated", "mods", "audio", "bepinex", "clientside", "monsters"]

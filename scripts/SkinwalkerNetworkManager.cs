@@ -1,5 +1,6 @@
 ﻿namespace SkinwalkersCompat
 {
+    using BepInEx.Configuration;
     using GameNetcodeStuff;
     using System;
     using System.Collections.Generic;
@@ -9,15 +10,21 @@
 
     public class SkinwalkerNetworkManager : MonoBehaviour
     {
-        private const byte PROTOCOL_VERSION = 3;
+        internal const byte PROTOCOL_VERSION = 4;
+        internal const byte HIGH_QUALITY_MIN_PROTOCOL = 3;
+        internal const byte UPLOAD_SPEAKER_TAG = 0xA4;
         private const int MAX_WRITER_BYTES = 327680;
         private const string SYNC_CONFIG_MSG = "SkinwalkersCompat_SyncConfig";
         private const string REQUEST_CONFIG_MSG = "SkinwalkersCompat_RequestConfig";
         private const string PLAY_AUDIO_MSG = "SkinwalkersCompat_PlayAudio";
         private const string UPLOAD_CLIP_MSG = "SkinwalkersCompat_UploadClip";
         private const float CLIENT_UPLOAD_COOLDOWN = 10f;
-        private const float HOST_ACCEPT_UPLOAD_INTERVAL = 5f;
-        private const float REMOTE_RANGE_MARGIN = 25f;
+        private const float OTHER_SPEAKER_UPLOAD_COOLDOWN = 45f;
+        private const float HOST_PER_CLIENT_UPLOAD_INTERVAL = 7f;
+        private const float HOST_GLOBAL_UPLOAD_BURST_INTERVAL = 1.5f;
+        private const float REMOTE_RANGE_MARGIN_LEGACY = 25f;
+        private const float REMOTE_RANGE_MARGIN_DYNAMIC = 15f;
+        private const float HOST_CONFIG_RELOAD_DEBOUNCE = 0.35f;
 
         public Dictionary<Type, bool> EnemyEnabledDict { get; } = new();
         public bool InsideModdedEnemies { get; private set; }
@@ -40,6 +47,7 @@
         public static SkinwalkerNetworkManager Instance { get; private set; }
 
         private readonly Dictionary<ulong, byte> clientProtocols = new();
+        private readonly Dictionary<ulong, float> nextAcceptUploadByClient = new();
         private readonly List<ulong> reusableTargetClients = new();
         private readonly List<ulong> reusableHqTargets = new();
         private readonly List<ulong> reusableLegacyTargets = new();
@@ -48,7 +56,10 @@
         private NetworkManager registeredManager;
         private bool isHostingSession;
         private float nextClientUploadTime;
-        private float nextHostAcceptUploadTime;
+        private float nextOtherSpeakerUploadTime;
+        private float nextHostGlobalUploadBurstTime;
+        private bool hostConfigDirty;
+        private float hostConfigReloadAt;
 
         private void Awake()
         {
@@ -67,7 +78,98 @@
                 SkinwalkerConfig.SyncWithHost.SettingChanged += OnSyncWithHostChanged;
             }
 
-            LoadLocalConfig();
+            if (SkinwalkerConfig.BoundConfigFile != null)
+            {
+                SkinwalkerConfig.BoundConfigFile.SettingChanged += OnBoundConfigSettingChanged;
+            }
+
+            LoadLocalConfig(log: false);
+        }
+
+        private void Update()
+        {
+            if (!hostConfigDirty || Time.realtimeSinceStartup < hostConfigReloadAt)
+            {
+                return;
+            }
+
+            hostConfigDirty = false;
+            if (isHostingSession)
+            {
+                ApplyHostHotConfigReload();
+            }
+            else if (!IsHostSyncedPlaybackActive)
+            {
+                LoadLocalConfig(log: true);
+                SkinwalkerBehaviour.NotifyConfigChanged();
+                SkinwalkerModPersistent.Instance?.NotifyConfigChanged();
+            }
+        }
+
+        internal static bool ShouldUseHighQualityCodec(byte peerProtocol)
+        {
+            return peerProtocol >= HIGH_QUALITY_MIN_PROTOCOL;
+        }
+
+        internal static bool ShouldAttachUploadSpeakerTag(byte hostProtocol, ulong speakerClientId)
+        {
+            return hostProtocol >= PROTOCOL_VERSION && speakerClientId != ulong.MaxValue;
+        }
+
+        internal static void WriteUploadSpeakerTag(ref FastBufferWriter writer, ulong speakerClientId)
+        {
+            writer.WriteValueSafe(UPLOAD_SPEAKER_TAG);
+            writer.WriteValueSafe(speakerClientId);
+        }
+
+        internal static bool TryReadUploadSpeakerTag(ref FastBufferReader reader, out ulong speakerClientId)
+        {
+            speakerClientId = ulong.MaxValue;
+            if (!reader.TryBeginRead(1 + sizeof(ulong)))
+            {
+                return false;
+            }
+
+            reader.ReadValueSafe(out byte tag);
+            reader.ReadValueSafe(out ulong parsedClientId);
+            if (tag != UPLOAD_SPEAKER_TAG || parsedClientId == ulong.MaxValue)
+            {
+                return false;
+            }
+
+            speakerClientId = parsedClientId;
+            return true;
+        }
+
+        internal static bool CanAcceptClientUpload(
+            Dictionary<ulong, float> perClientNextAllowed,
+            ulong senderClientId,
+            float nowRealtime,
+            float globalNextAllowed,
+            float perClientInterval,
+            float globalBurstInterval,
+            out float updatedGlobalNextAllowed)
+        {
+            updatedGlobalNextAllowed = globalNextAllowed;
+            if (nowRealtime < globalNextAllowed)
+            {
+                return false;
+            }
+
+            if (perClientNextAllowed != null &&
+                perClientNextAllowed.TryGetValue(senderClientId, out float nextAllowed) &&
+                nowRealtime < nextAllowed)
+            {
+                return false;
+            }
+
+            if (perClientNextAllowed != null)
+            {
+                perClientNextAllowed[senderClientId] = nowRealtime + perClientInterval;
+            }
+
+            updatedGlobalNextAllowed = nowRealtime + globalBurstInterval;
+            return true;
         }
 
         internal static bool IsClientSyncConfigured()
@@ -113,14 +215,14 @@
         public void InitializeForLobby()
         {
             UnregisterNetcodeHandlers();
-            LoadLocalConfig();
+            LoadLocalConfig(log: true);
             RegisterNetcodeHandlers();
         }
 
         public void CleanupForMenu()
         {
             UnregisterNetcodeHandlers();
-            LoadLocalConfig();
+            LoadLocalConfig(log: false);
             if (SkinwalkerModPersistent.Instance != null)
             {
                 SkinwalkerModPersistent.Instance.ClearCache();
@@ -134,6 +236,10 @@
             {
                 SkinwalkerConfig.SyncWithHost.SettingChanged -= OnSyncWithHostChanged;
             }
+            if (SkinwalkerConfig.BoundConfigFile != null)
+            {
+                SkinwalkerConfig.BoundConfigFile.SettingChanged -= OnBoundConfigSettingChanged;
+            }
 
             UnregisterNetcodeHandlers();
 
@@ -145,7 +251,50 @@
             Instance = null;
         }
 
-        private void LoadLocalConfig()
+        private void OnBoundConfigSettingChanged(object sender, SettingChangedEventArgs e)
+        {
+            if ((!isHostingSession && IsHostSyncedPlaybackActive) || e?.ChangedSetting?.Definition == null)
+            {
+                return;
+            }
+
+            string section = e.ChangedSetting.Definition.Section;
+            string key = e.ChangedSetting.Definition.Key;
+            bool affectsSyncedState =
+                string.Equals(section, "Monster Voices", StringComparison.Ordinal) ||
+                (string.Equals(section, "Voice Settings", StringComparison.Ordinal) &&
+                 (string.Equals(key, "Voice Line Frequency", StringComparison.Ordinal) ||
+                  string.Equals(key, "Sync Voice Playback", StringComparison.Ordinal)));
+
+            if (!affectsSyncedState)
+            {
+                return;
+            }
+
+            hostConfigDirty = true;
+            hostConfigReloadAt = Time.realtimeSinceStartup + HOST_CONFIG_RELOAD_DEBOUNCE;
+        }
+
+        private void ApplyHostHotConfigReload()
+        {
+            LoadLocalConfig(log: true);
+            IsHostSyncedPlaybackActive = SyncVoicePlayback;
+            SkinwalkerBehaviour.NotifyConfigChanged();
+            SkinwalkerModPersistent.Instance?.NotifyConfigChanged();
+
+            NetworkManager nm = NetworkManager.Singleton;
+            if (nm == null || nm.CustomMessagingManager == null || clientProtocols.Count == 0)
+            {
+                return;
+            }
+
+            foreach (ulong clientId in clientProtocols.Keys)
+            {
+                SendConfigToClient(nm, clientId);
+            }
+        }
+
+        private void LoadLocalConfig(bool log = true)
         {
             VoiceLineFrequency = SkinwalkerConfig.VoiceLineFrequency.Value;
             SyncVoicePlayback = SkinwalkerConfig.SyncVoicePlayback.Value;
@@ -167,13 +316,18 @@
                 EnemyEnabledDict[entry.EnemyType] = entry.configEntry.Value;
             }
 
-            SkinwalkerLogger.Log($"Loaded local Skinwalker config (Frequency={VoiceLineFrequency}, SyncVoicePlayback={SyncVoicePlayback}, SyncWithHost={SyncWithHost}, Enemies={EnemyEnabledDict.Count})");
+            if (log)
+            {
+                SkinwalkerLogger.Log($"Loaded local Skinwalker config (Frequency={VoiceLineFrequency}, SyncVoicePlayback={SyncVoicePlayback}, SyncWithHost={SyncWithHost}, Enemies={EnemyEnabledDict.Count})");
+            }
         }
 
         private void RegisterNetcodeHandlers()
         {
             clientProtocols.Clear();
-            nextHostAcceptUploadTime = 0f;
+            nextAcceptUploadByClient.Clear();
+            nextHostGlobalUploadBurstTime = 0f;
+            hostConfigDirty = false;
             hostProtocolVersion = 2;
 
             NetworkManager nm = NetworkManager.Singleton;
@@ -191,10 +345,9 @@
                 IsHostSyncedPlaybackActive = SyncVoicePlayback;
                 nm.CustomMessagingManager.RegisterNamedMessageHandler(REQUEST_CONFIG_MSG, OnClientRequestedConfig);
                 nm.CustomMessagingManager.RegisterNamedMessageHandler(UPLOAD_CLIP_MSG, OnClientUploadedClip);
-                nm.OnClientConnectedCallback += OnClientConnected;
                 nm.OnClientDisconnectCallback += OnClientDisconnected;
                 isRegisteredWithNetcode = true;
-                SkinwalkerLogger.Log($"Host registered Skinwalker sync handlers (SyncVoicePlayback={SyncVoicePlayback}).");
+                SkinwalkerLogger.Log($"Host registered Skinwalker sync handlers (SyncVoicePlayback={SyncVoicePlayback}, protocol v{PROTOCOL_VERSION}).");
             }
             else if (nm.IsClient)
             {
@@ -207,7 +360,8 @@
                     return;
                 }
 
-                nextClientUploadTime = Time.realtimeSinceStartup + UnityEngine.Random.Range(3f, 10f);
+                nextClientUploadTime = Time.realtimeSinceStartup + UnityEngine.Random.Range(3f, 8f);
+                nextOtherSpeakerUploadTime = nextClientUploadTime + 12f;
                 nm.CustomMessagingManager.RegisterNamedMessageHandler(SYNC_CONFIG_MSG, OnHostConfigReceived);
                 nm.CustomMessagingManager.RegisterNamedMessageHandler(PLAY_AUDIO_MSG, OnPlayAudioReceived);
                 isRegisteredWithNetcode = true;
@@ -218,10 +372,13 @@
         private void UnregisterNetcodeHandlers()
         {
             clientProtocols.Clear();
+            nextAcceptUploadByClient.Clear();
             IsHostSyncedPlaybackActive = false;
+            hostConfigDirty = false;
             hostProtocolVersion = 2;
             nextClientUploadTime = 0f;
-            nextHostAcceptUploadTime = 0f;
+            nextOtherSpeakerUploadTime = 0f;
+            nextHostGlobalUploadBurstTime = 0f;
 
             bool wasRegistered = isRegisteredWithNetcode;
             bool wasHosting = isHostingSession;
@@ -238,7 +395,6 @@
 
             if (wasHosting)
             {
-                nm.OnClientConnectedCallback -= OnClientConnected;
                 nm.OnClientDisconnectCallback -= OnClientDisconnected;
                 nm.CustomMessagingManager?.UnregisterNamedMessageHandler(REQUEST_CONFIG_MSG);
                 nm.CustomMessagingManager?.UnregisterNamedMessageHandler(UPLOAD_CLIP_MSG);
@@ -269,11 +425,14 @@
                 }
 
                 LoadLocalConfig();
+                SkinwalkerBehaviour.NotifyConfigChanged();
+                SkinwalkerModPersistent.Instance?.NotifyConfigChanged();
                 SkinwalkerLogger.Log("Client disabled SyncWithHost; switched to local config and local playback.");
             }
             else if (!isRegisteredWithNetcode)
             {
-                nextClientUploadTime = Time.realtimeSinceStartup + UnityEngine.Random.Range(3f, 10f);
+                nextClientUploadTime = Time.realtimeSinceStartup + UnityEngine.Random.Range(3f, 8f);
+                nextOtherSpeakerUploadTime = nextClientUploadTime + 12f;
                 registeredManager.CustomMessagingManager.RegisterNamedMessageHandler(SYNC_CONFIG_MSG, OnHostConfigReceived);
                 registeredManager.CustomMessagingManager.RegisterNamedMessageHandler(PLAY_AUDIO_MSG, OnPlayAudioReceived);
                 isRegisteredWithNetcode = true;
@@ -296,20 +455,10 @@
             }
         }
 
-        private void OnClientConnected(ulong clientId)
-        {
-            NetworkManager nm = NetworkManager.Singleton;
-            if (nm == null || clientId == nm.LocalClientId)
-            {
-                return;
-            }
-
-            SendConfigToClient(nm, clientId);
-        }
-
         private void OnClientDisconnected(ulong clientId)
         {
             clientProtocols.Remove(clientId);
+            nextAcceptUploadByClient.Remove(clientId);
         }
 
         private void OnClientRequestedConfig(ulong senderClientId, FastBufferReader reader)
@@ -472,6 +621,8 @@
 
                 SyncVoicePlayback = hostSyncPlayback;
                 IsHostSyncedPlaybackActive = hostSyncPlayback;
+                SkinwalkerBehaviour.NotifyConfigChanged();
+                SkinwalkerModPersistent.Instance?.NotifyConfigChanged();
 
                 SkinwalkerLogger.Log(
                     $"Received Skinwalker config from host (Frequency={VoiceLineFrequency}, SyncedEnemies={enemyCount}, HostSyncedPlayback={IsHostSyncedPlaybackActive}, HostProto=v{hostProtocolVersion}).");
@@ -489,7 +640,7 @@
                 return false;
             }
 
-            List<ulong> targets = CollectTargetClients(position, maxDist + REMOTE_RANGE_MARGIN, onlyTargetClientId);
+            List<ulong> targets = CollectTargetClients(position, maxDist, onlyTargetClientId);
             return targets.Count > 0;
         }
 
@@ -510,12 +661,34 @@
                 return reusableTargetClients;
             }
 
+            bool dynamicRange = SkinwalkerConfig.DynamicVoiceBroadcastRange == null ||
+                                SkinwalkerConfig.DynamicVoiceBroadcastRange.Value;
+            float effectiveDist = maxDist + (dynamicRange ? REMOTE_RANGE_MARGIN_DYNAMIC : REMOTE_RANGE_MARGIN_LEGACY);
             PlayerControllerB[] players = StartOfRound.Instance != null ? StartOfRound.Instance.allPlayerScripts : null;
 
             foreach (ulong clientId in clientProtocols.Keys)
             {
                 PlayerControllerB matched = FindPlayerByClientId(players, clientId);
-                if (matched == null || matched.isPlayerDead || Vector3.Distance(matched.transform.position, position) <= maxDist)
+                if (matched == null)
+                {
+                    reusableTargetClients.Add(clientId);
+                    continue;
+                }
+
+                if (matched.isPlayerDead)
+                {
+                    if (!dynamicRange || matched.spectatedPlayerScript == null || matched.spectatedPlayerScript.isPlayerDead)
+                    {
+                        reusableTargetClients.Add(clientId);
+                    }
+                    else if (Vector3.Distance(matched.spectatedPlayerScript.transform.position, position) <= effectiveDist)
+                    {
+                        reusableTargetClients.Add(clientId);
+                    }
+                    continue;
+                }
+
+                if (Vector3.Distance(matched.transform.position, position) <= effectiveDist)
                 {
                     reusableTargetClients.Add(clientId);
                 }
@@ -560,7 +733,7 @@
             for (int i = 0; i < targets.Count; i++)
             {
                 ulong cid = targets[i];
-                if (protocols.TryGetValue(cid, out byte proto) && proto >= PROTOCOL_VERSION)
+                if (protocols.TryGetValue(cid, out byte proto) && ShouldUseHighQualityCodec(proto))
                 {
                     hqTargets.Add(cid);
                 }
@@ -585,7 +758,7 @@
                 return;
             }
 
-            List<ulong> targets = CollectTargetClients(ai.transform.position, maxDist + REMOTE_RANGE_MARGIN, onlyTargetClientId);
+            List<ulong> targets = CollectTargetClients(ai.transform.position, maxDist, onlyTargetClientId);
             if (targets.Count == 0)
             {
                 return;
@@ -634,7 +807,7 @@
                 writer.WriteValueSafe(ai.NetworkObjectId);
                 VoiceAudioCodec.WriteTo(ref writer, in encoded);
                 nm.CustomMessagingManager.SendNamedMessage(PLAY_AUDIO_MSG, targets, writer, NetworkDelivery.ReliableFragmentedSequenced);
-                SkinwalkerLogger.Log($"Synced voice broadcast: enemy={ai.name} codec={encoded.Codec} rate={encoded.SampleRate} samples={encoded.SampleCount} bytes={encoded.Data?.Length ?? 0} targets={targets.Count}");
+                SkinwalkerLogger.LogVerbose($"Synced voice broadcast: enemy={ai.name} codec={encoded.Codec} rate={encoded.SampleRate} samples={encoded.SampleCount} bytes={encoded.Data?.Length ?? 0} targets={targets.Count}");
             }
             catch (Exception ex)
             {
@@ -699,7 +872,7 @@
                 ai.creatureVoice.PlayOneShot(clip);
                 MaskedPresentation.NotifyVoicePlayback(ai, clip);
                 SkinwalkerModPersistent.Instance?.ScheduleDestroyAfterPlayback(clip);
-                SkinwalkerLogger.Log($"Synced voice received & played: enemy={ai.name} codec={encoded.Codec} rate={encoded.SampleRate} samples={encoded.SampleCount} bytes={encoded.Data?.Length ?? 0}");
+                SkinwalkerLogger.LogVerbose($"Synced voice received & played: enemy={ai.name} codec={encoded.Codec} rate={encoded.SampleRate} samples={encoded.SampleCount} bytes={encoded.Data?.Length ?? 0}");
             }
             catch (Exception ex)
             {
@@ -709,13 +882,28 @@
 
         public bool TryUploadRecordedClipToHost(AudioClip clip)
         {
+            return TryUploadRecordedClipToHost(clip, ulong.MaxValue, isHostSpeaker: false);
+        }
+
+        public bool TryUploadRecordedClipToHost(AudioClip clip, ulong speakerClientId, bool isHostSpeaker)
+        {
             if (!ShouldUploadToHost(isHostingSession, IsClientSyncConfigured(), IsHostSyncedPlaybackActive) || clip == null)
             {
                 return true;
             }
 
-            if (Time.realtimeSinceStartup < nextClientUploadTime)
+            float now = Time.realtimeSinceStartup;
+            if (now < nextClientUploadTime)
             {
+                return false;
+            }
+
+            bool balancedPriority = SkinwalkerConfig.BalancedSpeakerSampling == null ||
+                                    SkinwalkerConfig.BalancedSpeakerSampling.Value;
+            if (balancedPriority && !isHostSpeaker && now < nextOtherSpeakerUploadTime)
+            {
+                // Host already captures other teammates locally via Dissonance; save bandwidth and
+                // keep the upload window open for the host's own voice.
                 return false;
             }
 
@@ -733,7 +921,7 @@
             EncodedVoiceClip encoded = default;
             bool encodedOk = false;
 
-            if (hostProtocolVersion >= PROTOCOL_VERSION)
+            if (ShouldUseHighQualityCodec(hostProtocolVersion))
             {
                 encodedOk = preferOpus && VoiceAudioCodec.TryEncodeClipOpus(clip, opusBitrate, out encoded);
                 if (!encodedOk)
@@ -752,14 +940,23 @@
                 return true;
             }
 
-            int initialSize = (encoded.Data != null ? encoded.Data.Length : 0) + 64;
+            int initialSize = (encoded.Data != null ? encoded.Data.Length : 0) + 80;
             int maxSize = Math.Max(initialSize + 64, MAX_WRITER_BYTES);
             FastBufferWriter writer = new(initialSize, Allocator.Temp, maxSize);
             try
             {
                 VoiceAudioCodec.WriteTo(ref writer, in encoded);
+                if (ShouldAttachUploadSpeakerTag(hostProtocolVersion, speakerClientId))
+                {
+                    WriteUploadSpeakerTag(ref writer, speakerClientId);
+                }
+
                 nm.CustomMessagingManager.SendNamedMessage(UPLOAD_CLIP_MSG, NetworkManager.ServerClientId, writer, NetworkDelivery.ReliableFragmentedSequenced);
-                nextClientUploadTime = Time.realtimeSinceStartup + CLIENT_UPLOAD_COOLDOWN + UnityEngine.Random.Range(0f, 4f);
+                nextClientUploadTime = now + CLIENT_UPLOAD_COOLDOWN + UnityEngine.Random.Range(0f, 4f);
+                if (!isHostSpeaker)
+                {
+                    nextOtherSpeakerUploadTime = now + OTHER_SPEAKER_UPLOAD_COOLDOWN + UnityEngine.Random.Range(0f, 10f);
+                }
             }
             catch (Exception ex)
             {
@@ -780,9 +977,20 @@
                 return;
             }
 
-            if (Time.realtimeSinceStartup < nextHostAcceptUploadTime ||
-                SkinwalkerModPersistent.Instance == null ||
-                !SkinwalkerModPersistent.Instance.CanAcceptSyncedClip())
+            if (SkinwalkerModPersistent.Instance == null)
+            {
+                return;
+            }
+
+            float now = Time.realtimeSinceStartup;
+            if (!CanAcceptClientUpload(
+                    nextAcceptUploadByClient,
+                    senderClientId,
+                    now,
+                    nextHostGlobalUploadBurstTime,
+                    HOST_PER_CLIENT_UPLOAD_INTERVAL,
+                    HOST_GLOBAL_UPLOAD_BURST_INTERVAL,
+                    out float updatedGlobalBurst))
             {
                 return;
             }
@@ -794,14 +1002,18 @@
                     return;
                 }
 
+                string speakerKey = TryReadUploadSpeakerTag(ref reader, out ulong uploadedSpeakerClientId)
+                    ? VoiceClipPool<AudioClip>.MakePlayerKey(uploadedSpeakerClientId)
+                    : VoiceClipPool<AudioClip>.MakeLegacyUploadKey(senderClientId);
+
                 if (!VoiceAudioCodec.TryDecodeToAudioClip(in encoded, "SkinwalkerClientVoice", out AudioClip clip) || clip == null)
                 {
                     return;
                 }
 
-                SkinwalkerModPersistent.Instance.AddSyncedRecordedClip(clip);
-                nextHostAcceptUploadTime = Time.realtimeSinceStartup + HOST_ACCEPT_UPLOAD_INTERVAL;
-                SkinwalkerLogger.Log($"Accepted client-uploaded voice clip from {senderClientId}: codec={encoded.Codec} rate={encoded.SampleRate} samples={encoded.SampleCount} bytes={encoded.Data?.Length ?? 0}");
+                nextHostGlobalUploadBurstTime = updatedGlobalBurst;
+                SkinwalkerModPersistent.Instance.AddSyncedRecordedClip(clip, speakerKey);
+                SkinwalkerLogger.LogVerbose($"Accepted client-uploaded voice clip from {senderClientId} (key={speakerKey}): codec={encoded.Codec} rate={encoded.SampleRate} samples={encoded.SampleCount} bytes={encoded.Data?.Length ?? 0}");
             }
             catch (Exception ex)
             {

@@ -6,8 +6,10 @@
     <RootNamespace>SkinwalkersCompat</RootNamespace>
     <Authors>AlanCratys (ALAN_TEAM)</Authors>
     <Description>SkinwalkersCompat - Lethal Company V81 compatible voice-mimicking mod with host config sync and modded enemy whitelist/blacklist</Description>
-    <Version>2.3.4</Version>
+    <Version>2.4.1</Version>
+    <Deterministic>true</Deterministic>
     <LangVersion>latest</LangVersion>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**</DefaultItemExcludes>
     <GameDir Condition="'$(GameDir)' == ''">D:\STEAM\steamapps\common\Lethal Company</GameDir>
     <ManagedDir>$(GameDir)\Lethal Company_Data\Managed</ManagedDir>
     <BepInExCoreDir Condition="'$(BepInExCoreDir)' == ''">$(APPDATA)\com.kesomannen.gale\lethal-company\profiles\PURE\BepInEx\core</BepInExCoreDir>
@@ -75,6 +77,12 @@
       <HintPath>$(ManagedDir)\UnityEngine.UnityWebRequestAudioModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>SkinwalkersCompat.Smoke</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
 </Project>

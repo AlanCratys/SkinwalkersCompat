@@ -1,8 +1,8 @@
 {
   "name": "SkinwalkersCompat",
-  "version_number": "2.3.4",
+  "version_number": "2.4.1",
   "website_url": "https://github.com/AlanCratys/SkinwalkersCompat",
-  "description": "怪物模仿队友语音。可选拟真假人，名字与外观独立设置，换装、隐藏面具和取消抬手同步生效。V81 voice mimicry with synced Opus playback. Realistic Masked copies crew names and outfits, hides masks and lowers arms.",
+  "description": "怪物均衡模仿全队语音，假人声皮一致（外观/名字/语音匹配同一队友），支持48kHz Opus同步、动态距离与旧版混装。V81 voice mimicry with balanced speaker pool, voice-matched Realistic Masked, Opus sync and legacy compat.",
   "dependencies": [
     "BepInEx-BepInExPack-5.4.2100"
   ]

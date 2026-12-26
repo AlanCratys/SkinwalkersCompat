@@ -1,3 +1,31 @@
+# 2.4.1 · 2026-12-26
+
+### 玩法与听感升级 · Gameplay & Audio Experience
+- **说话人分桶均衡抽样（`Balanced Speaker Sampling`，默认 `true`）**：语音缓存按说话人分桶存储、先均匀选队友再抽片段，并避免连续两次复读同一人，解决话痨或开麦队友霸占拟声池的问题；满 200 条上限时改为淘汰最话痨桶里的最早片段，不再丢弃客机上传。
+- **Per-speaker balanced voice pooling (`Balanced Speaker Sampling`, default `true`)**: Groups recorded clips by speaker, samples crewmates evenly without immediate back-to-back repeats, and evicts the oldest clip from the largest bucket at capacity instead of dropping client uploads.
+- **优先收录房主语音 + 分客机公平限流**：装有本模组的客机优先上传房主本人的语音（非房主队友声音改为低频回退上传，减少重复带宽），房主侧改为按客机独立限流，确保房主声音和不同队友的声音都能稳定进入全队拟声池。
+- **Host-voice upload priority & per-client rate limiting**: Synced clients prioritize uploading the host's own voice (throttling redundant non-host uploads) while the host applies per-client upload cooldowns so no single client can starve others.
+- **假人“声皮一致”（`Match Mimicked Player Voice`，默认 `true`）**：面具人（假人）模仿队友语音时，优先播放它当前伪装的那名队友本人的录音（该队友暂未说话时自动回退至均衡全队池），独立使用或搭配 `RealisticMasked` 均生效。
+- **Voice-matched Masked (`Match Mimicked Player Voice`, default `true`)**: Masked enemies prefer voice clips recorded from the exact crewmate they are mimicking (gracefully falling back to the balanced crew pool when unavailable). Works standalone and alongside `RealisticMasked`.
+- **极短杂音过滤（`Min Voice Clip Duration`，默认 `0.65s`，范围 `0.35~2.5s`）**：过滤咳嗽、敲键盘、开关麦等极短片段，让怪物每次触发拟声更像完整的一句话。
+- **Short-noise filtering (`Min Voice Clip Duration`, default `0.65s`, range `0.35-2.5s`)**: Filters brief coughs, keyboard taps, and mic clicks before caching and broadcasting.
+- **动态语音广播半径（`Dynamic Voice Broadcast Range`，默认 `true`）**：按每只怪物实际的 `creatureVoice.maxDistance`（+15 米安全余量，限制 25~100 米）决定广播范围，阵亡观战者按所观战队友的位置判距，显著节省远距离听不到的无效编码与联机流量。
+- **Dynamic voice broadcast range (`Dynamic Voice Broadcast Range`, default `true`)**: Scales broadcast range to each enemy's actual `creatureVoice.maxDistance` (+15 m margin, clamped 25-100 m) and checks dead spectators against their spectated teammate's position.
+- **局内热改配置即时生效**：房主在局内调整模仿频率、同步开关、怪物开关或黑白名单后自动防抖重算并推送给所有已连接客机；单人/本地模式下修改同样即时生效。
+- **Live config hot-reload & host re-sync**: Mid-lobby changes to frequency, sync toggle, enemy toggles, or whitelist/blacklist now apply live and re-sync automatically to connected clients.
+
+### 兼容修复与性能优化 · Compatibility, Fixes & Performance
+- **新增 `BMX.LobbyCompatibility` 零硬依赖软注册**：自动注册为 **`ClientOptional / None`**（兼容纯原版队友、纯本地模式与 2.2/2.3/2.4 混装），在大厅兼容列表中准确标绿显示，不再显示灰色 `Unknown`。
+- **Zero-hard-dependency `BMX.LobbyCompatibility` soft registration**: Automatically registers `ALAN_TEAM.SkinwalkersCompat` as `ClientOptional / VersionStrictness.None` via O(1) assembly lookup when `LobbyCompatibility` is installed, keeping full compatibility with vanilla peers and mixed versions.
+- **修复与 `LethalPerformance` 冲突导致 `.cfg` 无法落盘的问题**：迁移 `2.3.3` 旧拟真假人配置键改为直接读写 `OrphanedEntries`，不再调用 `SaveOnConfigSet = false`，彻底避免被 `LethalPerformance` 拉黑导致新配置与 `LethalConfig` 修改不保存。
+- **Fixed config save conflict with `LethalPerformance`**: Legacy `2.3.3` config migration now reads `OrphanedEntries` directly without setting `SaveOnConfigSet = false`, preventing `LethalPerformance` from permanently blacklisting `ALAN_TEAM.SkinwalkersCompat.cfg`.
+- **全面向下兼容 v2.3.x / v2.2.0 / 纯原版混装，并原生兼容 `Mirage` / `OpusDotNet` 整合包**：同步协议升级至 `v4`（`v4` 端间在上传包尾部附带 9 字节说话人标识），下发播音包维持 `v3` Opus / `v2` ADPCM 格式不变；移除进房时对未装模组原版客机的无效配置推送及重复双发；新增标准 `opus_encoder_ctl` / `opus_decoder_ctl` 自动回退（解决同装 `qwbarch-OpusDotNet` 遮蔽 `opus.dll` 导出符号导致 Opus 失效的问题）与 `qwbarch.Mirage` 视觉/名牌软礼让。
+- **Full backward compatibility (v2.3.x / v2.2.0 / vanilla) + `Mirage` / `OpusDotNet` coexistence**: Protocol v4 appends an optional 9-byte speaker tag only between v4 peers while keeping v3 Opus and v2 ADPCM broadcast frames untouched; eliminated duplicate config sends and wasted sends to unmodded clients; added standard `opus_encoder_ctl` / `opus_decoder_ctl` fallback when third-party `opus.dll` (`qwbarch-OpusDotNet`) shadows Dissonance exports, plus automatic Masked visual/nameplate yielding to `qwbarch.Mirage`.
+- **性能与日志全面瘦身**：复用原生 `opus.dll` 编解码器句柄（`CTL_RESET_STATE`）并跳过同采样率二次数组拷贝；假人名牌射线节流至 ~12.5 Hz、说话头部缩放改为入队预计算 20 Hz 包络表（零逐帧 `GetData`）；首假人反射探测改为 `Chainloader.PluginInfos` O(1) 直查（消除大整合包首次刷假人卡顿）；新增 `[Extra Settings] Verbose Voice Logging`（默认 `false`）将双端高频采集、上传、收发与脉冲日志降级为 `Debug`；到期销毁改用轻量轮询队列替代逐条协程。
+- **Performance & logging optimizations**: Reuses native `opus.dll` encoder/decoder handles (`CTL_RESET_STATE`) with zero-copy same-rate path; throttles Masked name linecast to ~12.5 Hz and precomputes 20 Hz speech amplitude envelopes; switches `MoreCompany`/`TalkingHeads`/`Dissonance` reflection to O(1) assembly lookup; adds default-off `[Extra Settings] Verbose Voice Logging`; replaces per-clip destroy coroutines with a lightweight sweep queue.
+- **新图标与离线单测**：升级为 `ALAN_TEAM` 统一视觉体系 `V81.00` 系列图标（假人说话），并新增 `tests/Smoke.csproj`（19 项自动化离线测试，覆盖分桶平衡、真实 `opus.dll` 句柄复用、畸形包防御、协议向下兼容、`LethalPerformance` 配置迁移、`LobbyCompatibility` 软注册及跨模组反射契约）。
+- **New `V81.00` icon & offline regression suite**: Updated to the `ALAN_TEAM` `V81.00` series icon and added `tests/Smoke.csproj` (19 automated checks covering speaker pooling, dual-`opus.dll` reuse including `OpusDotNet`, malformed packet bounds, protocol v4/v3/v2 compat, config migration, `Mirage` compat guard, `LobbyCompatibility` soft registration, and cross-mod contracts).
+
 # 2.3.4 · 2026-12-20
 
 - 拟真假人分为名字模拟和外观模拟。统一宇航服、饰品、面具与追逐抬手，支持对场上假人切换。

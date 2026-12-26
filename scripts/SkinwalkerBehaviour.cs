@@ -9,20 +9,48 @@
         public const float PLAY_INTERVAL_MIN = 15f;
         public const float PLAY_INTERVAL_MAX = 40f;
         private const float MAX_DIST = 100f;
+        private const float DYNAMIC_MIN_DIST = 25f;
+        private const float DYNAMIC_MARGIN_DIST = 15f;
+        private const float FALLBACK_VOICE_MAX_DIST = 45f;
+
+        private static int configGeneration;
 
         private float nextTimeToPlayAudio;
-
+        private int observedConfigGeneration;
         private EnemyAI ai;
+
+        internal static void NotifyConfigChanged()
+        {
+            configGeneration++;
+        }
+
+        internal static float ComputeEffectiveMaxDistance(float audioMaxDistance, bool dynamicEnabled)
+        {
+            if (!dynamicEnabled)
+            {
+                return MAX_DIST;
+            }
+
+            float baseDist = audioMaxDistance > 1f ? audioMaxDistance : FALLBACK_VOICE_MAX_DIST;
+            return Mathf.Clamp(baseDist + DYNAMIC_MARGIN_DIST, DYNAMIC_MIN_DIST, MAX_DIST);
+        }
 
         public void Initialize(EnemyAI ai)
         {
             this.ai = ai;
             audioSource = ai.creatureVoice;
+            observedConfigGeneration = configGeneration;
             SetNextTime();
         }
 
         private void Update()
         {
+            if (observedConfigGeneration != configGeneration)
+            {
+                observedConfigGeneration = configGeneration;
+                SetNextTime();
+            }
+
             SkinwalkerNetworkManager netManager = SkinwalkerNetworkManager.Instance;
             if (netManager != null && !netManager.IsHostSession && netManager.IsHostSyncedPlaybackActive)
             {
@@ -44,7 +72,8 @@
                 SkinwalkerModPersistent.Instance == null ||
                 ai == null ||
                 ai.isEnemyDead ||
-                audioSource == null)
+                audioSource == null ||
+                !SkinwalkerModPersistent.Instance.IsEnemyCurrentlyEnabled(ai))
             {
                 return;
             }
@@ -59,8 +88,18 @@
             AttemptPlaySoundLocal();
         }
 
+        private float ResolveEffectiveMaxDistance()
+        {
+            bool dynamicEnabled = SkinwalkerConfig.DynamicVoiceBroadcastRange == null ||
+                                  SkinwalkerConfig.DynamicVoiceBroadcastRange.Value;
+            float sourceMax = audioSource != null ? audioSource.maxDistance : 0f;
+            return ComputeEffectiveMaxDistance(sourceMax, dynamicEnabled);
+        }
+
         private void AttemptPlaySoundHostSynced(SkinwalkerNetworkManager netManager)
         {
+            float effectiveMaxDist = ResolveEffectiveMaxDistance();
+
             if (ai is DressGirlAI girlAi)
             {
                 if (girlAi.hauntingPlayer == null ||
@@ -72,12 +111,12 @@
                 bool playOnHost = girlAi.hauntingPlayer == StartOfRound.Instance.localPlayerController;
                 ulong targetClientId = girlAi.hauntingPlayer.actualClientId;
 
-                if (!playOnHost && !netManager.HasAnySyncedClientInRange(transform.position, MAX_DIST, targetClientId))
+                if (!playOnHost && !netManager.HasAnySyncedClientInRange(transform.position, effectiveMaxDist, targetClientId))
                 {
                     return;
                 }
 
-                if (!SkinwalkerModPersistent.Instance.TryGetSample(out AudioClip girlSample, out bool destroyGirlSample))
+                if (!SkinwalkerModPersistent.Instance.TryGetSampleForEnemy(ai, out AudioClip girlSample, out bool destroyGirlSample))
                 {
                     return;
                 }
@@ -89,7 +128,7 @@
                 }
                 else
                 {
-                    netManager.BroadcastEnemyVoiceClip(ai, girlSample, MAX_DIST, targetClientId);
+                    netManager.BroadcastEnemyVoiceClip(ai, girlSample, effectiveMaxDist, targetClientId);
                 }
 
                 if (destroyGirlSample)
@@ -101,15 +140,15 @@
             }
 
             bool hostInRange = TryGetLocalListenerPosition(out Vector3 listenerPos) &&
-                               Vector3.Distance(listenerPos, transform.position) < MAX_DIST;
-            bool remoteInRange = netManager.HasAnySyncedClientInRange(transform.position, MAX_DIST);
+                               Vector3.Distance(listenerPos, transform.position) < effectiveMaxDist;
+            bool remoteInRange = netManager.HasAnySyncedClientInRange(transform.position, effectiveMaxDist);
 
             if (!hostInRange && !remoteInRange)
             {
                 return;
             }
 
-            if (!SkinwalkerModPersistent.Instance.TryGetSample(out AudioClip sample, out bool shouldDestroyAfterPlay))
+            if (!SkinwalkerModPersistent.Instance.TryGetSampleForEnemy(ai, out AudioClip sample, out bool shouldDestroyAfterPlay))
             {
                 return;
             }
@@ -122,7 +161,7 @@
 
             if (remoteInRange)
             {
-                netManager.BroadcastEnemyVoiceClip(ai, sample, MAX_DIST);
+                netManager.BroadcastEnemyVoiceClip(ai, sample, effectiveMaxDist);
             }
 
             if (shouldDestroyAfterPlay)
@@ -147,8 +186,9 @@
                 return;
             }
 
-            if (Vector3.Distance(listenerPosition, transform.position) < MAX_DIST &&
-                SkinwalkerModPersistent.Instance.TryGetSample(out AudioClip sample, out bool shouldDestroyAfterPlay))
+            float effectiveMaxDist = ResolveEffectiveMaxDistance();
+            if (Vector3.Distance(listenerPosition, transform.position) < effectiveMaxDist &&
+                SkinwalkerModPersistent.Instance.TryGetSampleForEnemy(ai, out AudioClip sample, out bool shouldDestroyAfterPlay))
             {
                 audioSource.PlayOneShot(sample);
                 MaskedPresentation.NotifyVoicePlayback(ai, sample);

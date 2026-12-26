@@ -19,12 +19,27 @@ namespace SkinwalkersCompat
 
         private const int OPUS_APPLICATION_VOIP = 2048;
         private const int CTL_SET_BITRATE = 4002;
+        private const int CTL_RESET_STATE = 4028;
         private const int FRAME_HEADER_BYTES = 4; // ushort frameSize + ushort frameCount
 
         private static readonly object AvailabilityLock = new();
+        private static readonly object EncoderLock = new();
+        private static readonly object DecoderLock = new();
         private static bool availabilityChecked;
         private static bool isAvailable;
         private static bool unavailableLogged;
+        private static volatile bool useStandardOpusCtl;
+        private static bool standardCtlLogged;
+
+        private static IntPtr cachedEncoder = IntPtr.Zero;
+        private static int cachedEncoderRate;
+        private static int cachedEncoderBitrate;
+        private static float[] cachedEncoderFrameBuf;
+        private static byte[] cachedEncoderPacketBuf;
+
+        private static IntPtr cachedDecoder = IntPtr.Zero;
+        private static int cachedDecoderRate;
+        private static float[] cachedDecoderFrameBuf;
 
         [DllImport("opus", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr opus_get_version_string();
@@ -41,6 +56,12 @@ namespace SkinwalkersCompat
         [DllImport("opus", CallingConvention = CallingConvention.Cdecl)]
         private static extern int dissonance_opus_encoder_ctl_in(IntPtr st, int request, int value);
 
+        [DllImport("opus", CallingConvention = CallingConvention.Cdecl, EntryPoint = "opus_encoder_ctl")]
+        private static extern int opus_encoder_ctl_in(IntPtr st, int request, int value);
+
+        [DllImport("opus", CallingConvention = CallingConvention.Cdecl, EntryPoint = "opus_encoder_ctl")]
+        private static extern int opus_encoder_ctl_void(IntPtr st, int request);
+
         [DllImport("opus", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr opus_decoder_create(int samplingRate, int channels, out int error);
 
@@ -49,6 +70,107 @@ namespace SkinwalkersCompat
 
         [DllImport("opus", CallingConvention = CallingConvention.Cdecl)]
         private static extern int opus_decode_float(IntPtr decoder, IntPtr byteData, int dataLength, IntPtr floatPcm, int frameSize, bool decodeFec);
+
+        [DllImport("opus", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int dissonance_opus_decoder_ctl_in(IntPtr st, int request, int value);
+
+        [DllImport("opus", CallingConvention = CallingConvention.Cdecl, EntryPoint = "opus_decoder_ctl")]
+        private static extern int opus_decoder_ctl_void(IntPtr st, int request);
+
+        private static int EncoderCtlSetInt(IntPtr encoder, int request, int value)
+        {
+            if (!useStandardOpusCtl)
+            {
+                try
+                {
+                    return dissonance_opus_encoder_ctl_in(encoder, request, value);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    SwitchToStandardOpusCtl();
+                }
+            }
+
+            return opus_encoder_ctl_in(encoder, request, value);
+        }
+
+        private static int EncoderCtlReset(IntPtr encoder)
+        {
+            if (!useStandardOpusCtl)
+            {
+                try
+                {
+                    return dissonance_opus_encoder_ctl_in(encoder, CTL_RESET_STATE, 0);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    SwitchToStandardOpusCtl();
+                }
+            }
+
+            return opus_encoder_ctl_void(encoder, CTL_RESET_STATE);
+        }
+
+        private static int DecoderCtlReset(IntPtr decoder)
+        {
+            if (!useStandardOpusCtl)
+            {
+                try
+                {
+                    return dissonance_opus_decoder_ctl_in(decoder, CTL_RESET_STATE, 0);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    SwitchToStandardOpusCtl();
+                }
+            }
+
+            return opus_decoder_ctl_void(decoder, CTL_RESET_STATE);
+        }
+
+        private static void SwitchToStandardOpusCtl()
+        {
+            useStandardOpusCtl = true;
+            if (!standardCtlLogged)
+            {
+                standardCtlLogged = true;
+                SkinwalkerLogger.Log("[Opus] Third-party standard opus.dll detected (e.g. OpusDotNet); switched to standard opus_encoder_ctl / opus_decoder_ctl.");
+            }
+        }
+
+        public static void ReleaseCachedHandles()
+        {
+            lock (EncoderLock)
+            {
+                DestroyCachedEncoderLocked();
+            }
+
+            lock (DecoderLock)
+            {
+                DestroyCachedDecoderLocked();
+            }
+        }
+
+        private static void DestroyCachedEncoderLocked()
+        {
+            if (cachedEncoder != IntPtr.Zero)
+            {
+                try { opus_encoder_destroy(cachedEncoder); } catch { }
+                cachedEncoder = IntPtr.Zero;
+            }
+            cachedEncoderRate = 0;
+            cachedEncoderBitrate = 0;
+        }
+
+        private static void DestroyCachedDecoderLocked()
+        {
+            if (cachedDecoder != IntPtr.Zero)
+            {
+                try { opus_decoder_destroy(cachedDecoder); } catch { }
+                cachedDecoder = IntPtr.Zero;
+            }
+            cachedDecoderRate = 0;
+        }
 
         public static bool IsAvailable
         {
@@ -140,75 +262,109 @@ namespace SkinwalkersCompat
             if (clampedBitrate < MIN_BITRATE) clampedBitrate = MIN_BITRATE;
             else if (clampedBitrate > MAX_BITRATE) clampedBitrate = MAX_BITRATE;
 
-            IntPtr encoder = IntPtr.Zero;
-            float[] frameBuf = new float[frameSize];
-            byte[] packetBuf = new byte[MAX_PACKET_BYTES];
-            GCHandle framePin = default;
-            GCHandle packetPin = default;
-
-            try
+            lock (EncoderLock)
             {
-                encoder = opus_encoder_create(sampleRate, 1, OPUS_APPLICATION_VOIP, out int err);
-                if (encoder == IntPtr.Zero || err != 0)
+                GCHandle framePin = default;
+                GCHandle packetPin = default;
+
+                try
                 {
-                    return false;
-                }
-
-                int ctlErr = dissonance_opus_encoder_ctl_in(encoder, CTL_SET_BITRATE, clampedBitrate);
-                if (ctlErr != 0)
-                {
-                    return false;
-                }
-
-                framePin = GCHandle.Alloc(frameBuf, GCHandleType.Pinned);
-                packetPin = GCHandle.Alloc(packetBuf, GCHandleType.Pinned);
-                IntPtr framePtr = framePin.AddrOfPinnedObject();
-                IntPtr packetPtr = packetPin.AddrOfPinnedObject();
-
-                using MemoryStream ms = new(FRAME_HEADER_BYTES + frameCount * 128);
-                WriteUInt16LE(ms, (ushort)frameSize);
-                WriteUInt16LE(ms, (ushort)frameCount);
-
-                for (int f = 0; f < frameCount; f++)
-                {
-                    int srcOffset = f * frameSize;
-                    int copyLen = Math.Min(frameSize, monoSamples.Length - srcOffset);
-                    Array.Copy(monoSamples, srcOffset, frameBuf, 0, copyLen);
-                    if (copyLen < frameSize)
+                    if (cachedEncoder == IntPtr.Zero || cachedEncoderRate != sampleRate)
                     {
-                        Array.Clear(frameBuf, copyLen, frameSize - copyLen);
+                        DestroyCachedEncoderLocked();
+                        cachedEncoder = opus_encoder_create(sampleRate, 1, OPUS_APPLICATION_VOIP, out int err);
+                        if (cachedEncoder == IntPtr.Zero || err != 0)
+                        {
+                            cachedEncoder = IntPtr.Zero;
+                            return false;
+                        }
+                        cachedEncoderRate = sampleRate;
+                        cachedEncoderBitrate = -1;
+                    }
+                    else if (EncoderCtlReset(cachedEncoder) != 0)
+                    {
+                        DestroyCachedEncoderLocked();
+                        cachedEncoder = opus_encoder_create(sampleRate, 1, OPUS_APPLICATION_VOIP, out int err);
+                        if (cachedEncoder == IntPtr.Zero || err != 0)
+                        {
+                            cachedEncoder = IntPtr.Zero;
+                            return false;
+                        }
+                        cachedEncoderRate = sampleRate;
+                        cachedEncoderBitrate = -1;
                     }
 
-                    int encodedBytes = opus_encode_float(encoder, framePtr, frameSize, packetPtr, MAX_PACKET_BYTES);
-                    if (encodedBytes <= 0 || encodedBytes > MAX_PACKET_BYTES)
+                    if (cachedEncoderBitrate != clampedBitrate)
                     {
-                        return false;
+                        int ctlErr = EncoderCtlSetInt(cachedEncoder, CTL_SET_BITRATE, clampedBitrate);
+                        if (ctlErr != 0)
+                        {
+                            return false;
+                        }
+                        cachedEncoderBitrate = clampedBitrate;
                     }
 
-                    WriteUInt16LE(ms, (ushort)encodedBytes);
-                    ms.Write(packetBuf, 0, encodedBytes);
-                }
+                    if (cachedEncoderFrameBuf == null || cachedEncoderFrameBuf.Length != frameSize)
+                    {
+                        cachedEncoderFrameBuf = new float[frameSize];
+                    }
+                    if (cachedEncoderPacketBuf == null || cachedEncoderPacketBuf.Length != MAX_PACKET_BYTES)
+                    {
+                        cachedEncoderPacketBuf = new byte[MAX_PACKET_BYTES];
+                    }
 
-                payload = ms.ToArray();
-                return payload.Length > FRAME_HEADER_BYTES;
-            }
-            catch (Exception ex) when (
-                ex is DllNotFoundException ||
-                ex is EntryPointNotFoundException ||
-                ex is BadImageFormatException)
-            {
-                MarkUnavailable(ex.Message);
-                return false;
-            }
-            catch
-            {
-                return false;
-            }
-            finally
-            {
-                if (framePin.IsAllocated) framePin.Free();
-                if (packetPin.IsAllocated) packetPin.Free();
-                if (encoder != IntPtr.Zero) opus_encoder_destroy(encoder);
+                    framePin = GCHandle.Alloc(cachedEncoderFrameBuf, GCHandleType.Pinned);
+                    packetPin = GCHandle.Alloc(cachedEncoderPacketBuf, GCHandleType.Pinned);
+                    IntPtr framePtr = framePin.AddrOfPinnedObject();
+                    IntPtr packetPtr = packetPin.AddrOfPinnedObject();
+
+                    using MemoryStream ms = new(FRAME_HEADER_BYTES + frameCount * 128);
+                    WriteUInt16LE(ms, (ushort)frameSize);
+                    WriteUInt16LE(ms, (ushort)frameCount);
+
+                    for (int f = 0; f < frameCount; f++)
+                    {
+                        int srcOffset = f * frameSize;
+                        int copyLen = Math.Min(frameSize, monoSamples.Length - srcOffset);
+                        Array.Copy(monoSamples, srcOffset, cachedEncoderFrameBuf, 0, copyLen);
+                        if (copyLen < frameSize)
+                        {
+                            Array.Clear(cachedEncoderFrameBuf, copyLen, frameSize - copyLen);
+                        }
+
+                        int encodedBytes = opus_encode_float(cachedEncoder, framePtr, frameSize, packetPtr, MAX_PACKET_BYTES);
+                        if (encodedBytes <= 0 || encodedBytes > MAX_PACKET_BYTES)
+                        {
+                            DestroyCachedEncoderLocked();
+                            return false;
+                        }
+
+                        WriteUInt16LE(ms, (ushort)encodedBytes);
+                        ms.Write(cachedEncoderPacketBuf, 0, encodedBytes);
+                    }
+
+                    payload = ms.ToArray();
+                    return payload.Length > FRAME_HEADER_BYTES;
+                }
+                catch (Exception ex) when (
+                    ex is DllNotFoundException ||
+                    ex is EntryPointNotFoundException ||
+                    ex is BadImageFormatException)
+                {
+                    DestroyCachedEncoderLocked();
+                    MarkUnavailable(ex.Message);
+                    return false;
+                }
+                catch
+                {
+                    DestroyCachedEncoderLocked();
+                    return false;
+                }
+                finally
+                {
+                    if (framePin.IsAllocated) framePin.Free();
+                    if (packetPin.IsAllocated) packetPin.Free();
+                }
             }
         }
 
@@ -265,75 +421,100 @@ namespace SkinwalkersCompat
                 return false;
             }
 
-            IntPtr decoder = IntPtr.Zero;
-            float[] decodedFrame = new float[frameSize];
-            float[] output = new float[expectedSampleCount];
-            GCHandle payloadPin = default;
-            GCHandle framePin = default;
-
-            try
+            lock (DecoderLock)
             {
-                decoder = opus_decoder_create(sampleRate, 1, out int err);
-                if (decoder == IntPtr.Zero || err != 0)
+                float[] output = new float[expectedSampleCount];
+                GCHandle payloadPin = default;
+                GCHandle framePin = default;
+
+                try
                 {
-                    return false;
-                }
+                    if (cachedDecoder == IntPtr.Zero || cachedDecoderRate != sampleRate)
+                    {
+                        DestroyCachedDecoderLocked();
+                        cachedDecoder = opus_decoder_create(sampleRate, 1, out int err);
+                        if (cachedDecoder == IntPtr.Zero || err != 0)
+                        {
+                            cachedDecoder = IntPtr.Zero;
+                            return false;
+                        }
+                        cachedDecoderRate = sampleRate;
+                    }
+                    else if (DecoderCtlReset(cachedDecoder) != 0)
+                    {
+                        DestroyCachedDecoderLocked();
+                        cachedDecoder = opus_decoder_create(sampleRate, 1, out int err);
+                        if (cachedDecoder == IntPtr.Zero || err != 0)
+                        {
+                            cachedDecoder = IntPtr.Zero;
+                            return false;
+                        }
+                        cachedDecoderRate = sampleRate;
+                    }
 
-                payloadPin = GCHandle.Alloc(payload, GCHandleType.Pinned);
-                framePin = GCHandle.Alloc(decodedFrame, GCHandleType.Pinned);
-                IntPtr payloadBase = payloadPin.AddrOfPinnedObject();
-                IntPtr framePtr = framePin.AddrOfPinnedObject();
+                    if (cachedDecoderFrameBuf == null || cachedDecoderFrameBuf.Length != frameSize)
+                    {
+                        cachedDecoderFrameBuf = new float[frameSize];
+                    }
 
-                int offset = FRAME_HEADER_BYTES;
-                int outPos = 0;
+                    payloadPin = GCHandle.Alloc(payload, GCHandleType.Pinned);
+                    framePin = GCHandle.Alloc(cachedDecoderFrameBuf, GCHandleType.Pinned);
+                    IntPtr payloadBase = payloadPin.AddrOfPinnedObject();
+                    IntPtr framePtr = framePin.AddrOfPinnedObject();
 
-                for (int f = 0; f < frameCount; f++)
-                {
-                    int pktLen = ReadUInt16LE(payload, offset);
-                    offset += 2;
+                    int offset = FRAME_HEADER_BYTES;
+                    int outPos = 0;
 
-                    IntPtr pktPtr = IntPtr.Add(payloadBase, offset);
-                    int decoded = opus_decode_float(decoder, pktPtr, pktLen, framePtr, frameSize, false);
-                    if (decoded != frameSize)
+                    for (int f = 0; f < frameCount; f++)
+                    {
+                        int pktLen = ReadUInt16LE(payload, offset);
+                        offset += 2;
+
+                        IntPtr pktPtr = IntPtr.Add(payloadBase, offset);
+                        int decoded = opus_decode_float(cachedDecoder, pktPtr, pktLen, framePtr, frameSize, false);
+                        if (decoded != frameSize)
+                        {
+                            DestroyCachedDecoderLocked();
+                            return false;
+                        }
+
+                        int copyLen = Math.Min(decoded, expectedSampleCount - outPos);
+                        if (copyLen > 0)
+                        {
+                            Array.Copy(cachedDecoderFrameBuf, 0, output, outPos, copyLen);
+                            outPos += copyLen;
+                        }
+
+                        offset += pktLen;
+                    }
+
+                    if (outPos != expectedSampleCount)
                     {
                         return false;
                     }
 
-                    int copyLen = Math.Min(decoded, expectedSampleCount - outPos);
-                    if (copyLen > 0)
-                    {
-                        Array.Copy(decodedFrame, 0, output, outPos, copyLen);
-                        outPos += copyLen;
-                    }
-
-                    offset += pktLen;
+                    monoSamples = output;
+                    return true;
                 }
-
-                if (outPos != expectedSampleCount)
+                catch (Exception ex) when (
+                    ex is DllNotFoundException ||
+                    ex is EntryPointNotFoundException ||
+                    ex is BadImageFormatException)
                 {
+                    DestroyCachedDecoderLocked();
+                    MarkUnavailable(ex.Message);
                     return false;
                 }
-
-                monoSamples = output;
-                return true;
-            }
-            catch (Exception ex) when (
-                ex is DllNotFoundException ||
-                ex is EntryPointNotFoundException ||
-                ex is BadImageFormatException)
-            {
-                MarkUnavailable(ex.Message);
-                return false;
-            }
-            catch
-            {
-                return false;
-            }
-            finally
-            {
-                if (payloadPin.IsAllocated) payloadPin.Free();
-                if (framePin.IsAllocated) framePin.Free();
-                if (decoder != IntPtr.Zero) opus_decoder_destroy(decoder);
+                catch
+                {
+                    DestroyCachedDecoderLocked();
+                    return false;
+                }
+                finally
+                {
+                    if (payloadPin.IsAllocated) payloadPin.Free();
+                    if (framePin.IsAllocated) framePin.Free();
+                }
             }
         }
 

@@ -139,7 +139,8 @@ namespace SkinwalkersCompat
 
             try
             {
-                Type audioFileWriterType = AccessTools.TypeByName("Dissonance.Audio.AudioFileWriter");
+                Type audioFileWriterType = typeof(Dissonance.DissonanceComms).Assembly.GetType("Dissonance.Audio.AudioFileWriter", throwOnError: false)
+                    ?? AccessTools.TypeByName("Dissonance.Audio.AudioFileWriter");
                 if (audioFileWriterType == null)
                 {
                     SkinwalkerLogger.LogWarning("MemoryVoiceCapture skipped: Dissonance.Audio.AudioFileWriter type not found.");

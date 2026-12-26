@@ -1,5 +1,6 @@
 namespace SkinwalkersCompat
 {
+    using BepInEx.Bootstrap;
     using GameNetcodeStuff;
     using HarmonyLib;
     using System;
@@ -142,7 +143,8 @@ namespace SkinwalkersCompat
         {
             return IsMasterEnabled() &&
                    SkinwalkerConfig.ShowMaskedPlayerNames != null &&
-                   SkinwalkerConfig.ShowMaskedPlayerNames.Value;
+                   SkinwalkerConfig.ShowMaskedPlayerNames.Value &&
+                   !MirageCompatGuard.ShouldYieldMaskedNameplate;
         }
 
         private static bool IsHeadScaleEnabled()
@@ -169,6 +171,51 @@ namespace SkinwalkersCompat
             return controller;
         }
 
+        private const float EnvelopeRateHz = 20f;
+        private const float OcclusionCheckInterval = 0.08f;
+
+        internal static float[] BuildAmplitudeEnvelope(float[] samples, int channels, int sampleRate)
+        {
+            if (samples == null || samples.Length == 0 || channels <= 0 || sampleRate <= 0)
+            {
+                return null;
+            }
+
+            int totalFrames = samples.Length / channels;
+            if (totalFrames <= 0)
+            {
+                return null;
+            }
+
+            int framesPerBin = Math.Max(1, (int)Math.Round(sampleRate / EnvelopeRateHz));
+            int binCount = Math.Max(1, (totalFrames + framesPerBin - 1) / framesPerBin);
+            float[] envelope = new float[binCount];
+
+            for (int b = 0; b < binCount; b++)
+            {
+                int startFrame = b * framesPerBin;
+                int endFrame = Math.Min(totalFrames, startFrame + framesPerBin);
+                int sampleStart = startFrame * channels;
+                int sampleEnd = endFrame * channels;
+                int count = sampleEnd - sampleStart;
+                if (count <= 0)
+                {
+                    continue;
+                }
+
+                double sumSq = 0d;
+                for (int i = sampleStart; i < sampleEnd; i++)
+                {
+                    double s = samples[i];
+                    sumSq += s * s;
+                }
+
+                envelope[b] = Mathf.Clamp01((float)Math.Sqrt(sumSq / count));
+            }
+
+            return envelope;
+        }
+
         internal sealed class MaskedPresentationController : MonoBehaviour
         {
             private sealed class VoicePulse
@@ -176,10 +223,12 @@ namespace SkinwalkersCompat
                 public AudioClip Clip;
                 public float StartTime;
                 public float Duration;
+                public float[] Envelope;
             }
 
             private readonly List<VoicePulse> voicePulses = new();
             private MaskedPlayerEnemy masked;
+            private MaskedCosmeticMimicry.MaskedCosmeticMimicController cachedCosmeticController;
             private Transform headAnchor;
             private Transform headScaleTarget;
             private Vector3 headScaleBaseline = Vector3.one;
@@ -192,13 +241,15 @@ namespace SkinwalkersCompat
             private GameObject nameLabelObject;
             private TextMeshPro nameLabel;
             private string displayedName;
-            private float[] amplitudeBuffer;
+            private bool cachedOccluded;
+            private float nextOcclusionCheckTime;
             private bool warnedAboutHeadBone;
             private bool warnedAboutLabel;
 
             private void Awake()
             {
                 masked = GetComponent<MaskedPlayerEnemy>();
+                cachedCosmeticController = GetComponent<MaskedCosmeticMimicry.MaskedCosmeticMimicController>();
             }
 
             public void RefreshPresentation()
@@ -207,6 +258,11 @@ namespace SkinwalkersCompat
                 {
                     masked = GetComponent<MaskedPlayerEnemy>();
                 }
+                if (cachedCosmeticController == null && masked != null)
+                {
+                    cachedCosmeticController = masked.GetComponent<MaskedCosmeticMimicry.MaskedCosmeticMimicController>();
+                }
+                nextOcclusionCheckTime = 0f;
             }
 
             public void PlayVoiceClip(AudioClip clip)
@@ -226,17 +282,48 @@ namespace SkinwalkersCompat
                     }
                 }
 
+                float[] envelope = TryPrecomputeClipEnvelope(clip);
                 voicePulses.Add(new VoicePulse
                 {
                     Clip = clip,
                     StartTime = now,
-                    Duration = clip.length
+                    Duration = clip.length,
+                    Envelope = envelope
                 });
                 ulong id = masked != null && masked.NetworkObject != null
                     ? masked.NetworkObject.NetworkObjectId
                     : (ulong)(uint)GetInstanceID();
-                SkinwalkerLogger.Log(
+                SkinwalkerLogger.LogVerbose(
                     $"[MaskedPresentation] Masked #{id} voice head pulse queued (duration={clip.length:F2}s).");
+            }
+
+            private static float[] TryPrecomputeClipEnvelope(AudioClip clip)
+            {
+                if (clip == null || clip.samples <= 0 || clip.channels <= 0 || clip.frequency <= 0)
+                {
+                    return null;
+                }
+
+                int maxFrames = Math.Min(clip.samples, clip.frequency * 8);
+                if (maxFrames <= 0)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    float[] pcm = new float[maxFrames * clip.channels];
+                    if (!clip.GetData(pcm, 0))
+                    {
+                        return null;
+                    }
+
+                    return BuildAmplitudeEnvelope(pcm, clip.channels, clip.frequency);
+                }
+                catch
+                {
+                    return null;
+                }
             }
 
             public void OnEnemyKilled()
@@ -307,7 +394,7 @@ namespace SkinwalkersCompat
                     }
 
                     float progress = Mathf.Clamp01(elapsed / pulse.Duration);
-                    float amplitude = ReadVoiceAmplitude(pulse.Clip, progress, elapsed);
+                    float amplitude = SamplePulseAmplitude(pulse, progress, elapsed);
                     float maxExtraScale = SkinwalkerConfig.MaskedVoiceHeadScaleMax != null
                         ? Mathf.Clamp(SkinwalkerConfig.MaskedVoiceHeadScaleMax.Value, 0f, 2f)
                         : 0.8f;
@@ -326,47 +413,16 @@ namespace SkinwalkersCompat
                 ApplyHeadScale(1f + extraHeadScale);
             }
 
-            private float ReadVoiceAmplitude(AudioClip clip, float progress, float elapsed)
+            private static float SamplePulseAmplitude(VoicePulse pulse, float progress, float elapsed)
             {
-                if (clip == null || clip.samples <= 0 || clip.channels <= 0)
+                float[] env = pulse.Envelope;
+                if (env != null && env.Length > 0)
                 {
-                    return FallbackAmplitude(elapsed);
+                    int idx = Mathf.Clamp(Mathf.FloorToInt(progress * env.Length), 0, env.Length - 1);
+                    return env[idx];
                 }
 
-                int channels = clip.channels;
-                int frames = Mathf.Min(512, clip.samples);
-                int sampleCount = frames * channels;
-                if (amplitudeBuffer == null || amplitudeBuffer.Length < sampleCount)
-                {
-                    amplitudeBuffer = new float[sampleCount];
-                }
-
-                int maxOffset = Mathf.Max(0, clip.samples - frames);
-                int offset = Mathf.Clamp(Mathf.RoundToInt(progress * maxOffset), 0, maxOffset);
-                bool readOk = false;
-                try
-                {
-                    readOk = clip.GetData(amplitudeBuffer, offset);
-                }
-                catch
-                {
-                    readOk = false;
-                }
-
-                if (!readOk)
-                {
-                    return FallbackAmplitude(elapsed);
-                }
-
-                double sumSquares = 0d;
-                for (int i = 0; i < sampleCount; i++)
-                {
-                    double sample = amplitudeBuffer[i];
-                    sumSquares += sample * sample;
-                }
-
-                float rms = (float)Math.Sqrt(sumSquares / Math.Max(1, sampleCount));
-                return Mathf.Clamp01(rms);
+                return FallbackAmplitude(elapsed);
             }
 
             private static float FallbackAmplitude(float elapsed)
@@ -533,7 +589,9 @@ namespace SkinwalkersCompat
                     return;
                 }
 
-                PlayerControllerB target = MaskedCosmeticMimicry.GetPresentationTarget(masked);
+                PlayerControllerB target = cachedCosmeticController != null
+                    ? cachedCosmeticController.Target
+                    : MaskedCosmeticMimicry.GetPresentationTarget(masked);
                 string username = target != null ? target.playerUsername : null;
                 if (string.IsNullOrWhiteSpace(username))
                 {
@@ -551,8 +609,20 @@ namespace SkinwalkersCompat
 
                 Vector3 labelPosition = anchor.position + Vector3.up * (NameHeightOffset + extraHeadScale * NameHeadScaleLift);
                 Vector3 camPos = camera.transform.position;
-                if ((labelPosition - camPos).sqrMagnitude > MaxNameDistance * MaxNameDistance ||
-                    IsOccludedFromCamera(camPos, anchor.position))
+                if ((labelPosition - camPos).sqrMagnitude > MaxNameDistance * MaxNameDistance)
+                {
+                    HideNameLabel();
+                    return;
+                }
+
+                float unscaledNow = Time.unscaledTime;
+                if (unscaledNow >= nextOcclusionCheckTime)
+                {
+                    nextOcclusionCheckTime = unscaledNow + OcclusionCheckInterval;
+                    cachedOccluded = IsOccludedFromCamera(camPos, anchor.position);
+                }
+
+                if (cachedOccluded)
                 {
                     HideNameLabel();
                     return;
@@ -763,7 +833,7 @@ namespace SkinwalkersCompat
                 initialized = true;
                 try
                 {
-                    Type pluginType = AccessTools.TypeByName("TalkingHeads.Plugin");
+                    Type pluginType = ResolveTalkingHeadsPluginType();
                     if (pluginType == null)
                     {
                         return;
@@ -793,6 +863,31 @@ namespace SkinwalkersCompat
                 {
                     available = false;
                 }
+            }
+
+            private static Type ResolveTalkingHeadsPluginType()
+            {
+                if (Chainloader.PluginInfos.TryGetValue("TalkingHeads", out var info) && info?.Instance != null)
+                {
+                    Type direct = info.Instance.GetType().Assembly.GetType("TalkingHeads.Plugin", throwOnError: false);
+                    if (direct != null) return direct;
+                }
+
+                Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < loaded.Length; i++)
+                {
+                    try
+                    {
+                        if (string.Equals(loaded[i].GetName().Name, "TalkingHeads", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return loaded[i].GetType("TalkingHeads.Plugin", throwOnError: false);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+                return null;
             }
 
             public static bool IsAvailable()

@@ -38,7 +38,8 @@ namespace SkinwalkersCompat
 
             try
             {
-                Type writerType = AccessTools.TypeByName("Dissonance.Audio.AudioFileWriter");
+                Type writerType = typeof(Dissonance.DissonanceComms).Assembly.GetType("Dissonance.Audio.AudioFileWriter", throwOnError: false)
+                    ?? AccessTools.TypeByName("Dissonance.Audio.AudioFileWriter");
                 if (writerType == null)
                 {
                     SkinwalkerLogger.LogWarning("DiagnosticWavGuard skipped: Dissonance.Audio.AudioFileWriter not found.");

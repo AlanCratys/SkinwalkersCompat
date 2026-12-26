@@ -1,5 +1,6 @@
 namespace SkinwalkersCompat
 {
+    using BepInEx.Bootstrap;
     using GameNetcodeStuff;
     using HarmonyLib;
     using System;
@@ -194,7 +195,8 @@ namespace SkinwalkersCompat
             return SkinwalkerConfig.EnableRealisticMasked != null &&
                    SkinwalkerConfig.EnableRealisticMasked.Value &&
                    SkinwalkerConfig.MaskedMimicPlayerCosmetics != null &&
-                   SkinwalkerConfig.MaskedMimicPlayerCosmetics.Value;
+                   SkinwalkerConfig.MaskedMimicPlayerCosmetics.Value &&
+                   !MirageCompatGuard.ShouldYieldMaskedVisuals;
         }
 
         private static MaskedCosmeticMimicController EnsureController(MaskedPlayerEnemy masked)
@@ -856,6 +858,8 @@ namespace SkinwalkersCompat
             }
 
             private readonly List<GameObject> thirdPartyClones = new();
+            private readonly List<Renderer> thirdPartyRenderers = new();
+            private Transform cachedMetarig;
             private Coroutine applyRoutine;
             private MaskedPlayerEnemy masked;
 
@@ -909,6 +913,14 @@ namespace SkinwalkersCompat
                 if (clone != null)
                 {
                     thirdPartyClones.Add(clone);
+                    Renderer[] renderers = clone.GetComponentsInChildren<Renderer>(true);
+                    for (int i = 0; i < renderers.Length; i++)
+                    {
+                        if (renderers[i] != null)
+                        {
+                            thirdPartyRenderers.Add(renderers[i]);
+                        }
+                    }
                 }
             }
 
@@ -923,6 +935,7 @@ namespace SkinwalkersCompat
                     }
                 }
                 thirdPartyClones.Clear();
+                thirdPartyRenderers.Clear();
             }
 
             public void SyncVisibility()
@@ -937,30 +950,27 @@ namespace SkinwalkersCompat
                 }
 
                 bool visible = GetMaskedEnemyEnabled(masked);
-                for (int i = thirdPartyClones.Count - 1; i >= 0; i--)
+                for (int i = thirdPartyRenderers.Count - 1; i >= 0; i--)
                 {
-                    GameObject go = thirdPartyClones[i];
-                    if (go == null)
+                    Renderer r = thirdPartyRenderers[i];
+                    if (r == null)
                     {
-                        thirdPartyClones.RemoveAt(i);
+                        thirdPartyRenderers.RemoveAt(i);
                         continue;
                     }
 
-                    Renderer[] renderers = go.GetComponentsInChildren<Renderer>(true);
-                    for (int r = 0; r < renderers.Length; r++)
-                    {
-                        if (renderers[r] != null)
-                        {
-                            renderers[r].enabled = visible;
-                        }
-                    }
+                    r.enabled = visible;
                 }
 
-                Transform maskedModel = masked.transform.Find("ScavengerModel");
-                Transform maskedMetarig = maskedModel != null ? maskedModel.Find("metarig") : null;
-                if (maskedMetarig != null)
+                if (cachedMetarig == null)
                 {
-                    MoreCompanyBridge.SyncVisibility(maskedMetarig, visible);
+                    Transform maskedModel = masked.transform.Find("ScavengerModel");
+                    cachedMetarig = maskedModel != null ? maskedModel.Find("metarig") : null;
+                }
+
+                if (cachedMetarig != null)
+                {
+                    MoreCompanyBridge.SyncVisibility(cachedMetarig, visible);
                 }
             }
 
@@ -1009,11 +1019,18 @@ namespace SkinwalkersCompat
                 initialized = true;
                 try
                 {
-                    mainClassType = AccessTools.TypeByName("MoreCompany.MainClass");
-                    cosmeticApplicationType = AccessTools.TypeByName("MoreCompany.Cosmetics.CosmeticApplication");
-                    cosmeticInstanceType = AccessTools.TypeByName("MoreCompany.Cosmetics.CosmeticInstance");
-                    cosmeticRegistryType = AccessTools.TypeByName("MoreCompany.Cosmetics.CosmeticRegistry");
-                    parentTypeEnum = AccessTools.TypeByName("MoreCompany.Cosmetics.ParentType");
+                    Assembly mcAsm = ResolveAssemblyByGuidOrName("me.swipez.melonloader.morecompany", "MoreCompany");
+                    if (mcAsm == null)
+                    {
+                        available = false;
+                        return;
+                    }
+
+                    mainClassType = mcAsm.GetType("MoreCompany.MainClass", throwOnError: false);
+                    cosmeticApplicationType = mcAsm.GetType("MoreCompany.Cosmetics.CosmeticApplication", throwOnError: false);
+                    cosmeticInstanceType = mcAsm.GetType("MoreCompany.Cosmetics.CosmeticInstance", throwOnError: false);
+                    cosmeticRegistryType = mcAsm.GetType("MoreCompany.Cosmetics.CosmeticRegistry", throwOnError: false);
+                    parentTypeEnum = mcAsm.GetType("MoreCompany.Cosmetics.ParentType", throwOnError: false);
 
                     if (mainClassType == null || cosmeticApplicationType == null || cosmeticInstanceType == null || parentTypeEnum == null)
                     {
@@ -1048,6 +1065,30 @@ namespace SkinwalkersCompat
                     available = false;
                     SkinwalkerLogger.LogWarning($"[MaskedCosmetics] MoreCompany bridge disabled: {ex.Message}");
                 }
+            }
+
+            private static Assembly ResolveAssemblyByGuidOrName(string pluginGuid, string assemblyName)
+            {
+                if (Chainloader.PluginInfos.TryGetValue(pluginGuid, out var info) && info?.Instance != null)
+                {
+                    return info.Instance.GetType().Assembly;
+                }
+
+                Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < loaded.Length; i++)
+                {
+                    try
+                    {
+                        if (string.Equals(loaded[i].GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return loaded[i];
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+                return null;
             }
 
             public static bool IsMoreCompanyCosmetic(Transform t)

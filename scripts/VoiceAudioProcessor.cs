@@ -18,7 +18,7 @@ namespace SkinwalkersCompat
         public const float MIN_ACTIVE_RMS = 0.004f;
         public const float MIN_ACTIVE_SECONDS = 0.08f;
         public const float TRIM_PADDING_SECONDS = 0.10f;
-        public const float DEFAULT_MIN_DURATION_SECONDS = 0.35f;
+        public const float DEFAULT_MIN_DURATION_SECONDS = 0.65f;
         public const float DEFAULT_MAX_DURATION_SECONDS = 6f;
         public const float TARGET_ACTIVE_RMS = 0.16f;
         public const float MIN_GAIN = 0.35f;
@@ -114,7 +114,8 @@ namespace SkinwalkersCompat
                 }
             }
 
-            int minActiveCount = Math.Max(1, (int)Math.Round(sampleRate * MIN_ACTIVE_SECONDS));
+            float requiredActiveSeconds = Math.Max(MIN_ACTIVE_SECONDS, Math.Min(0.22f, minDurationSeconds * 0.35f));
+            int minActiveCount = Math.Max(1, (int)Math.Round(sampleRate * requiredActiveSeconds));
             if (peak < MIN_AUDIBLE_PEAK || activeCount < minActiveCount)
             {
                 return false;
@@ -180,7 +181,11 @@ namespace SkinwalkersCompat
         /// <summary>
         /// Unity AudioClip wrapper used by the legacy disk-WAV path when normalization is enabled.
         /// </summary>
-        public static bool TryProcessRecordedClip(AudioClip clip, bool normalize, out AudioClip processedClip)
+        public static bool TryProcessRecordedClip(
+            AudioClip clip,
+            bool normalize,
+            out AudioClip processedClip,
+            float minDurationSeconds = DEFAULT_MIN_DURATION_SECONDS)
         {
             processedClip = null;
             if (clip == null || clip.samples <= 0 || clip.channels <= 0 || clip.frequency <= 0)
@@ -223,7 +228,7 @@ namespace SkinwalkersCompat
                 }
             }
 
-            if (!TryProcessRecordedMono(mono, sampleRate, normalize, out float[] processed))
+            if (!TryProcessRecordedMono(mono, sampleRate, normalize, out float[] processed, minDurationSeconds))
             {
                 return false;
             }

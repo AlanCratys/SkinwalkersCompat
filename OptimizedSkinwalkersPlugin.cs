@@ -7,6 +7,7 @@
     using UnityEngine.SceneManagement;
 
     [BepInPlugin(PluginInfo.PLUGIN_GUID, PluginInfo.PLUGIN_NAME, PluginInfo.PLUGIN_VERSION)]
+    [BepInDependency(LobbyCompatBridge.LobbyCompatibilityGuid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInIncompatibility("lynxdev.OptimizedSkinwalkers")]
     [BepInIncompatibility("RugbugRedfern.SkinwalkerMod")]
     public class SkinwalkersCompatPlugin : BaseUnityPlugin
@@ -29,6 +30,8 @@
             SkinwalkerLogger.Log($"{PluginInfo.PLUGIN_NAME} STARTING UP v{PluginInfo.PLUGIN_VERSION}");
 
             SkinwalkerConfig.InitConfig(Config);
+            MirageCompatGuard.EnsureInitialized();
+            LobbyCompatBridge.TryRegister();
             MaskedCosmeticMimicry.Install();
             MaskedPresentation.Install();
 
@@ -53,6 +56,7 @@
             DiagnosticWavGuard.Uninstall();
             MaskedCosmeticMimicry.Uninstall();
             MaskedPresentation.Uninstall();
+            OpusNativeCodec.ReleaseCachedHandles();
         }
 
         private void SetDissonanceLogLevel()
