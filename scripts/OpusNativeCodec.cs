@@ -20,7 +20,8 @@ namespace SkinwalkersCompat
         private const int OPUS_APPLICATION_VOIP = 2048;
         private const int CTL_SET_BITRATE = 4002;
         private const int CTL_RESET_STATE = 4028;
-        private const int FRAME_HEADER_BYTES = 4; // ushort frameSize + ushort frameCount
+        internal const int FRAME_HEADER_BYTES = 4; // ushort frameSize + ushort frameCount
+        internal const int MAX_DECODE_FRAMES = 600; // >= 10 ms frames for full 6 s; blocks 2.5/5 ms P/Invoke CPU amplification
 
         private static readonly object AvailabilityLock = new();
         private static readonly object EncoderLock = new();
@@ -375,6 +376,7 @@ namespace SkinwalkersCompat
             if (!IsAvailable ||
                 payload == null ||
                 payload.Length <= FRAME_HEADER_BYTES ||
+                payload.Length > VoiceAudioCodec.MAX_OPUS_PAYLOAD_BYTES ||
                 !IsValidSampleRate(sampleRate) ||
                 expectedSampleCount < 1 ||
                 expectedSampleCount > VoiceAudioCodec.MAX_V3_SAMPLES)
@@ -385,14 +387,14 @@ namespace SkinwalkersCompat
             int frameSize = ReadUInt16LE(payload, 0);
             int frameCount = ReadUInt16LE(payload, 2);
 
-            if (!IsValidFrameSize(sampleRate, frameSize) || frameCount < 1)
+            if (!IsValidFrameSize(sampleRate, frameSize) || frameCount < 1 || frameCount > MAX_DECODE_FRAMES)
             {
                 return false;
             }
 
             long totalDecodedCapacity = (long)frameCount * frameSize;
             if (totalDecodedCapacity < expectedSampleCount ||
-                totalDecodedCapacity > (long)expectedSampleCount + frameSize)
+                totalDecodedCapacity >= (long)expectedSampleCount + frameSize)
             {
                 return false;
             }
@@ -481,7 +483,23 @@ namespace SkinwalkersCompat
                         int copyLen = Math.Min(decoded, expectedSampleCount - outPos);
                         if (copyLen > 0)
                         {
-                            Array.Copy(cachedDecoderFrameBuf, 0, output, outPos, copyLen);
+                            for (int i = 0; i < copyLen; i++)
+                            {
+                                float s = cachedDecoderFrameBuf[i];
+                                if (float.IsNaN(s) || float.IsInfinity(s))
+                                {
+                                    s = 0f;
+                                }
+                                else if (s > 1f)
+                                {
+                                    s = 1f;
+                                }
+                                else if (s < -1f)
+                                {
+                                    s = -1f;
+                                }
+                                output[outPos + i] = s;
+                            }
                             outPos += copyLen;
                         }
 

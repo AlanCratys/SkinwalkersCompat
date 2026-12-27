@@ -6,7 +6,7 @@
     <RootNamespace>SkinwalkersCompat</RootNamespace>
     <Authors>AlanCratys (ALAN_TEAM)</Authors>
     <Description>SkinwalkersCompat - Lethal Company V81 compatible voice-mimicking mod with host config sync and modded enemy whitelist/blacklist</Description>
-    <Version>2.4.1</Version>
+    <Version>2.4.2</Version>
     <Deterministic>true</Deterministic>
     <LangVersion>latest</LangVersion>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests\**</DefaultItemExcludes>

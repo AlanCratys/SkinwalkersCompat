@@ -15,6 +15,7 @@
     {
         private const int MAX_CACHED_AUDIO = 200;
         private const int MAX_SYNCED_CLIENT_FALLBACK_CLIPS = 20;
+        private const int MAX_SCHEDULED_DESTROY_CLIPS = 64;
         private const long MIN_VALID_WAV_BYTES = 44;
         private const long MAX_VALID_WAV_BYTES = 2_600_000;
         private const float MIN_AUDIBLE_PEAK = 0.015f;
@@ -75,7 +76,6 @@
         private bool IsVoiceRecordingEnabled => !(SkinwalkerConfig.AddCustomFiles.Value && SkinwalkerConfig.CustomSoundFrequency.Value >= SkinwalkerConfig.CUSTOM_SOUND_FREQUENCY_MAX);
         private bool AreCustomSoundsEnabled => SkinwalkerConfig.AddCustomFiles.Value && SkinwalkerConfig.CustomSoundFrequency.Value > SkinwalkerConfig.CUSTOM_SOUND_FREQUENCY_MIN;
         private bool UseInMemoryCapture => IsVoiceRecordingEnabled &&
-                                           (SkinwalkerConfig.InMemoryVoiceCapture == null || SkinwalkerConfig.InMemoryVoiceCapture.Value) &&
                                            !SkinwalkerConfig.KeepFilesBetweenSessions.Value &&
                                            MemoryVoiceCapture.IsInstalled;
 
@@ -101,7 +101,7 @@
             customAudioFolderPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Custom_Sounds"));
             InitializeAudioFolders();
 
-            folderScanRate = Mathf.Max(SkinwalkerConfig.DEFAULT_FOLDER_SCAN_INTERVAL, SkinwalkerConfig.TimeForFileCaching.Value);
+            folderScanRate = SkinwalkerConfig.DEFAULT_FOLDER_SCAN_INTERVAL;
 
             if (IsVoiceRecordingEnabled)
             {
@@ -1100,16 +1100,34 @@
             return true;
         }
 
+        internal int PendingScheduledDestroyCount => scheduledDestroyClips.Count;
+
         public void ScheduleDestroyAfterPlayback(AudioClip clip)
         {
-            if (clip != null)
+            if (clip == null)
             {
-                float destroyAt = Time.realtimeSinceStartup + Mathf.Max(1f, clip.length + 1f);
-                scheduledDestroyClips.Add(new ScheduledClipDestroy(clip, destroyAt));
+                return;
             }
+
+            if (scheduledDestroyClips.Count >= MAX_SCHEDULED_DESTROY_CLIPS)
+            {
+                SweepScheduledClipDestroys(destroyAll: false, forceImmediate: true);
+                while (scheduledDestroyClips.Count >= MAX_SCHEDULED_DESTROY_CLIPS)
+                {
+                    AudioClip oldest = scheduledDestroyClips[0].Clip;
+                    scheduledDestroyClips.RemoveAt(0);
+                    if (oldest != null)
+                    {
+                        Destroy(oldest);
+                    }
+                }
+            }
+
+            float destroyAt = Time.realtimeSinceStartup + Mathf.Clamp(clip.length + 1f, 1f, 10f);
+            scheduledDestroyClips.Add(new ScheduledClipDestroy(clip, destroyAt));
         }
 
-        private void SweepScheduledClipDestroys(bool destroyAll)
+        private void SweepScheduledClipDestroys(bool destroyAll, bool forceImmediate = false)
         {
             if (scheduledDestroyClips.Count == 0)
             {
@@ -1117,7 +1135,7 @@
             }
 
             float now = Time.realtimeSinceStartup;
-            if (!destroyAll && now < nextDestroySweepTime)
+            if (!destroyAll && !forceImmediate && now < nextDestroySweepTime)
             {
                 return;
             }

@@ -4,7 +4,7 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "ALAN_TEAM"
 name = "SkinwalkersCompat"
-versionNumber = "2.4.1"
+versionNumber = "2.4.2"
 description = "怪物均衡模仿全队语音，假人声皮一致（外观/名字/语音匹配同一队友），支持48kHz Opus同步、动态距离与旧版混装。V81 voice mimicry with balanced speaker pool, voice-matched Realistic Masked, Opus sync and legacy compat."
 websiteUrl = "https://github.com/AlanCratys/SkinwalkersCompat"
 containsNsfwContent = false

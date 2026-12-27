@@ -34,6 +34,7 @@
             LobbyCompatBridge.TryRegister();
             MaskedCosmeticMimicry.Install();
             MaskedPresentation.Install();
+            MaskedSpawnRateController.Install();
 
             if (SkinwalkerConfig.VoiceLineFrequency.Value <= 0f)
             {
@@ -56,6 +57,7 @@
             DiagnosticWavGuard.Uninstall();
             MaskedCosmeticMimicry.Uninstall();
             MaskedPresentation.Uninstall();
+            MaskedSpawnRateController.Uninstall();
             OpusNativeCodec.ReleaseCachedHandles();
         }
 

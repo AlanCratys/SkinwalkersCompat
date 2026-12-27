@@ -12,17 +12,21 @@ namespace SkinwalkersCompat
     internal sealed class VoiceClipPool<TClip> where TClip : class
     {
         public const string UnknownSpeakerKey = "unknown";
+        public const int DefaultMaxSpeakerBuckets = 64;
+        public const int MaxSpeakerKeyLength = 64;
 
         private readonly int maxTotalClips;
+        private readonly int maxSpeakerBuckets;
         private readonly Dictionary<string, List<TClip>> buckets = new(StringComparer.Ordinal);
         private readonly List<string> bucketKeys = new();
         private readonly List<string> candidateScratch = new();
         private string lastPickedSpeakerKey;
         private int totalCount;
 
-        public VoiceClipPool(int maxTotalClips)
+        public VoiceClipPool(int maxTotalClips, int maxSpeakerBuckets = DefaultMaxSpeakerBuckets)
         {
             this.maxTotalClips = Math.Max(1, maxTotalClips);
+            this.maxSpeakerBuckets = Math.Max(1, maxSpeakerBuckets);
         }
 
         public int TotalCount => totalCount;
@@ -35,7 +39,10 @@ namespace SkinwalkersCompat
                 return UnknownSpeakerKey;
             }
 
-            return speakerKey.Trim();
+            string trimmed = speakerKey.Trim();
+            return trimmed.Length <= MaxSpeakerKeyLength
+                ? trimmed
+                : trimmed.Substring(0, MaxSpeakerKeyLength);
         }
 
         public static string MakePlayerKey(ulong playerClientId)
@@ -77,9 +84,22 @@ namespace SkinwalkersCompat
             string normalized = NormalizeSpeakerKey(speakerKey);
             if (!buckets.TryGetValue(normalized, out List<TClip> targetBucket))
             {
-                targetBucket = new List<TClip>();
-                buckets[normalized] = targetBucket;
-                bucketKeys.Add(normalized);
+                // Cap distinct speaker buckets strictly to maxSpeakerBuckets (reserving 1 slot for
+                // UnknownSpeakerKey overflow so forged or noisy speaker keys cannot cause bucket explosion).
+                int namedBucketLimit = buckets.ContainsKey(UnknownSpeakerKey)
+                    ? maxSpeakerBuckets
+                    : Math.Max(1, maxSpeakerBuckets - 1);
+                if (buckets.Count >= namedBucketLimit && !string.Equals(normalized, UnknownSpeakerKey, StringComparison.Ordinal))
+                {
+                    normalized = UnknownSpeakerKey;
+                }
+
+                if (!buckets.TryGetValue(normalized, out targetBucket))
+                {
+                    targetBucket = new List<TClip>();
+                    buckets[normalized] = targetBucket;
+                    bucketKeys.Add(normalized);
+                }
             }
 
             if (totalCount >= maxTotalClips)

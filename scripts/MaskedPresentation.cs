@@ -156,9 +156,7 @@ namespace SkinwalkersCompat
 
         private static float GetHeadScaleStrength()
         {
-            return SkinwalkerConfig.MaskedVoiceHeadScaleStrength != null
-                ? Mathf.Max(0f, SkinwalkerConfig.MaskedVoiceHeadScaleStrength.Value)
-                : 2.5f;
+            return SkinwalkerConfig.DEFAULT_MASKED_VOICE_HEAD_SCALE_STRENGTH;
         }
 
         private static MaskedPresentationController EnsureController(MaskedPlayerEnemy masked)
@@ -226,6 +224,8 @@ namespace SkinwalkersCompat
                 public float[] Envelope;
             }
 
+            private const int MaxConcurrentVoicePulses = 4;
+
             private readonly List<VoicePulse> voicePulses = new();
             private MaskedPlayerEnemy masked;
             private MaskedCosmeticMimicry.MaskedCosmeticMimicController cachedCosmeticController;
@@ -280,6 +280,11 @@ namespace SkinwalkersCompat
                     {
                         return;
                     }
+                }
+
+                while (voicePulses.Count >= MaxConcurrentVoicePulses)
+                {
+                    voicePulses.RemoveAt(0);
                 }
 
                 float[] envelope = TryPrecomputeClipEnvelope(clip);
@@ -395,9 +400,7 @@ namespace SkinwalkersCompat
 
                     float progress = Mathf.Clamp01(elapsed / pulse.Duration);
                     float amplitude = SamplePulseAmplitude(pulse, progress, elapsed);
-                    float maxExtraScale = SkinwalkerConfig.MaskedVoiceHeadScaleMax != null
-                        ? Mathf.Clamp(SkinwalkerConfig.MaskedVoiceHeadScaleMax.Value, 0f, 2f)
-                        : 0.8f;
+                    float maxExtraScale = SkinwalkerConfig.DEFAULT_MASKED_VOICE_HEAD_SCALE_MAX;
                     targetExtraScale = Mathf.Max(targetExtraScale, Mathf.Min(amplitude * effectiveStrength, maxExtraScale));
                 }
 

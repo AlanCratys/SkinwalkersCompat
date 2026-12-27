@@ -54,10 +54,16 @@ namespace SkinwalkersCompat
         public const int MAX_V3_SAMPLES = MAX_SAMPLE_RATE * MAX_DURATION_SECONDS;
         public const int MAX_ADPCM_BYTES = 40960;
         public const int MAX_V3_PAYLOAD_BYTES = 262144;
+        public const int MAX_OPUS_PAYLOAD_BYTES = 131072;
+        internal const int MAX_DEFLATE_OVERHEAD_BYTES = 4096;
         private const int V3_MAGIC = -0x53573300; // Negative sentinel distinguishes v3 frames from positive v2 SampleRate
 
         private const float SILENCE_TRIM_THRESHOLD = 0.008f;
         private const float MIN_TRIMMED_SECONDS = 0.25f;
+        private const float UPLOAD_MIN_AUDIBLE_PEAK = 0.015f;
+        private const float UPLOAD_MAX_SAFE_RMS = 0.22f;
+        private const float UPLOAD_SOFT_CLIP_THRESHOLD = 0.85f;
+        private const float UPLOAD_SOFT_CLIP_CEILING = 0.96f;
         private const float TRIM_PADDING_SECONDS = 0.10f;
         private const float FADE_OUT_SECONDS = 0.015f;
 
@@ -129,8 +135,8 @@ namespace SkinwalkersCompat
 
             if (!OpusNativeCodec.TryEncode(resampled, DEFAULT_OPUS_SAMPLE_RATE, bitrateBps, out byte[] opusPayload) ||
                 opusPayload == null ||
-                opusPayload.Length == 0 ||
-                opusPayload.Length > MAX_V3_PAYLOAD_BYTES)
+                opusPayload.Length <= OpusNativeCodec.FRAME_HEADER_BYTES ||
+                opusPayload.Length > MAX_OPUS_PAYLOAD_BYTES)
             {
                 return false;
             }
@@ -623,8 +629,61 @@ namespace SkinwalkersCompat
             return ms.ToArray();
         }
 
+        internal static bool IsValidEncodedPayloadBounds(VoiceCodecFormat codec, int sampleRate, int sampleCount, int dataLen)
+        {
+            if (sampleRate < MIN_SAMPLE_RATE || sampleRate > MAX_SAMPLE_RATE ||
+                sampleCount < 1 || sampleCount > MAX_V3_SAMPLES ||
+                sampleCount > sampleRate * MAX_DURATION_SECONDS)
+            {
+                return false;
+            }
+
+            switch (codec)
+            {
+                case VoiceCodecFormat.Opus48kFrames:
+                    return OpusNativeCodec.IsValidSampleRate(sampleRate) &&
+                           dataLen > OpusNativeCodec.FRAME_HEADER_BYTES &&
+                           dataLen <= MAX_OPUS_PAYLOAD_BYTES;
+
+                case VoiceCodecFormat.LosslessDeltaPcm16Deflate:
+                {
+                    int maxBytes = Math.Min(MAX_V3_PAYLOAD_BYTES, sampleCount * 2 + MAX_DEFLATE_OVERHEAD_BYTES);
+                    return dataLen > 0 && dataLen <= maxBytes;
+                }
+
+                case VoiceCodecFormat.MuLaw8Deflate:
+                {
+                    int maxBytes = Math.Min(MAX_V3_PAYLOAD_BYTES, sampleCount + MAX_DEFLATE_OVERHEAD_BYTES);
+                    return dataLen > 0 && dataLen <= maxBytes;
+                }
+
+                case VoiceCodecFormat.LegacyImaAdpcm:
+                {
+                    if (sampleCount > MAX_LEGACY_SAMPLES)
+                    {
+                        return false;
+                    }
+                    int expectedBytes = (sampleCount - 1 + 1) / 2;
+                    return dataLen == expectedBytes && dataLen >= 0 && dataLen <= MAX_ADPCM_BYTES;
+                }
+
+                default:
+                    return false;
+            }
+        }
+
         private static bool TryDeflateDecompress(byte[] compressed, int expectedLength, out byte[] raw)
         {
+            raw = null;
+            if (compressed == null ||
+                compressed.Length == 0 ||
+                expectedLength <= 0 ||
+                expectedLength > MAX_V3_SAMPLES * 2 ||
+                compressed.Length > Math.Min(MAX_V3_PAYLOAD_BYTES, expectedLength + MAX_DEFLATE_OVERHEAD_BYTES))
+            {
+                return false;
+            }
+
             raw = new byte[expectedLength];
             try
             {
@@ -641,18 +700,118 @@ namespace SkinwalkersCompat
             }
             catch
             {
+                raw = null;
                 return false;
             }
+        }
+
+        internal static bool TrySanitizeUploadedSamples(float[] samples, int sampleRate, bool limitLoudness, out float[] sanitized)
+        {
+            sanitized = null;
+            if (samples == null ||
+                sampleRate < MIN_SAMPLE_RATE ||
+                sampleRate > MAX_SAMPLE_RATE ||
+                samples.Length > MAX_V3_SAMPLES ||
+                samples.Length > sampleRate * MAX_DURATION_SECONDS)
+            {
+                return false;
+            }
+
+            int minSamples = Math.Max(1, (int)Math.Round(sampleRate * MIN_TRIMMED_SECONDS));
+            if (samples.Length < minSamples)
+            {
+                return false;
+            }
+
+            float peak = 0f;
+            double sumSq = 0.0;
+            bool needsClamp = false;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float s = samples[i];
+                if (float.IsNaN(s) || float.IsInfinity(s))
+                {
+                    s = 0f;
+                    needsClamp = true;
+                }
+                else if (s > 1f || s < -1f)
+                {
+                    s = s > 1f ? 1f : -1f;
+                    needsClamp = true;
+                }
+
+                float a = s < 0f ? -s : s;
+                if (a > peak) peak = a;
+                sumSq += (double)s * s;
+            }
+
+            if (peak < UPLOAD_MIN_AUDIBLE_PEAK)
+            {
+                return false;
+            }
+
+            float rms = (float)Math.Sqrt(sumSq / samples.Length);
+            bool needsAttenuation = limitLoudness && (rms > UPLOAD_MAX_SAFE_RMS || peak > UPLOAD_SOFT_CLIP_CEILING);
+            if (!needsClamp && !needsAttenuation)
+            {
+                sanitized = samples;
+                return true;
+            }
+
+            float gain = 1f;
+            if (limitLoudness && rms > UPLOAD_MAX_SAFE_RMS && rms > 1e-6f)
+            {
+                gain = UPLOAD_MAX_SAFE_RMS / rms;
+            }
+
+            const float softRange = UPLOAD_SOFT_CLIP_CEILING - UPLOAD_SOFT_CLIP_THRESHOLD;
+            float[] output = new float[samples.Length];
+            for (int i = 0; i < samples.Length; i++)
+            {
+                float s = samples[i];
+                if (float.IsNaN(s) || float.IsInfinity(s))
+                {
+                    s = 0f;
+                }
+                else if (s > 1f)
+                {
+                    s = 1f;
+                }
+                else if (s < -1f)
+                {
+                    s = -1f;
+                }
+
+                s *= gain;
+                float ax = s < 0f ? -s : s;
+                if (limitLoudness && ax > UPLOAD_SOFT_CLIP_THRESHOLD)
+                {
+                    float over = (ax - UPLOAD_SOFT_CLIP_THRESHOLD) / softRange;
+                    float limited = UPLOAD_SOFT_CLIP_THRESHOLD + softRange * (float)Math.Tanh(over);
+                    s = s < 0f ? -limited : limited;
+                }
+                else if (s > UPLOAD_SOFT_CLIP_CEILING)
+                {
+                    s = UPLOAD_SOFT_CLIP_CEILING;
+                }
+                else if (s < -UPLOAD_SOFT_CLIP_CEILING)
+                {
+                    s = -UPLOAD_SOFT_CLIP_CEILING;
+                }
+
+                output[i] = s;
+            }
+
+            sanitized = output;
+            return true;
         }
 
         internal static bool TryDecodeToSamples(in EncodedVoiceClip encoded, out float[] samples)
         {
             samples = null;
 
-            if (encoded.SampleRate < MIN_SAMPLE_RATE || encoded.SampleRate > MAX_SAMPLE_RATE ||
-                encoded.SampleCount < 1 || encoded.SampleCount > MAX_V3_SAMPLES ||
-                encoded.SampleCount > encoded.SampleRate * MAX_DURATION_SECONDS ||
-                encoded.Data == null || encoded.Data.Length > MAX_V3_PAYLOAD_BYTES)
+            if (encoded.Data == null ||
+                !IsValidEncodedPayloadBounds(encoded.Codec, encoded.SampleRate, encoded.SampleCount, encoded.Data.Length))
             {
                 return false;
             }
@@ -757,7 +916,18 @@ namespace SkinwalkersCompat
                 return false;
             }
 
-            clip = AudioClip.Create(clipName, encoded.SampleCount, 1, encoded.SampleRate, false);
+            return TryCreateAudioClipFromSamples(samples, encoded.SampleRate, clipName, out clip);
+        }
+
+        internal static bool TryCreateAudioClipFromSamples(float[] samples, int sampleRate, string clipName, out AudioClip clip)
+        {
+            clip = null;
+            if (samples == null || samples.Length == 0 || sampleRate < MIN_SAMPLE_RATE || sampleRate > MAX_SAMPLE_RATE)
+            {
+                return false;
+            }
+
+            clip = AudioClip.Create(clipName, samples.Length, 1, sampleRate, false);
             if (clip == null)
             {
                 return false;
@@ -826,9 +996,7 @@ namespace SkinwalkersCompat
                 if ((codec != VoiceCodecFormat.LosslessDeltaPcm16Deflate &&
                      codec != VoiceCodecFormat.MuLaw8Deflate &&
                      codec != VoiceCodecFormat.Opus48kFrames) ||
-                    sampleRate < MIN_SAMPLE_RATE || sampleRate > MAX_SAMPLE_RATE ||
-                    sampleCount < 1 || sampleCount > sampleRate * MAX_DURATION_SECONDS ||
-                    dataLen <= 0 || dataLen > MAX_V3_PAYLOAD_BYTES)
+                    !IsValidEncodedPayloadBounds(codec, sampleRate, sampleCount, dataLen))
                 {
                     return false;
                 }
@@ -871,13 +1039,14 @@ namespace SkinwalkersCompat
                 return false;
             }
 
+            if (legacyLen > 0 && !reader.TryBeginRead(legacyLen))
+            {
+                return false;
+            }
+
             byte[] legacyData = new byte[legacyLen];
             if (legacyLen > 0)
             {
-                if (!reader.TryBeginRead(legacyLen))
-                {
-                    return false;
-                }
                 reader.ReadBytesSafe(ref legacyData, legacyLen, 0);
             }
 

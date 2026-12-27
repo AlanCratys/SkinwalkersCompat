@@ -91,21 +91,28 @@ namespace SkinwalkersCompat
 
             public void EnsureCapacity(int required)
             {
-                if (required <= Samples.Length)
+                int cappedRequired = Math.Min(required, MaxSamples);
+                if (cappedRequired <= Samples.Length)
                 {
                     return;
                 }
 
-                int next = Samples.Length;
-                while (next < required)
+                int next = Math.Max(1, Samples.Length);
+                while (next < cappedRequired)
                 {
-                    next = Math.Min(MaxSamples, next * 2);
+                    int doubled = next > MaxSamples / 2 ? MaxSamples : next * 2;
+                    if (doubled <= next)
+                    {
+                        next = MaxSamples;
+                        break;
+                    }
+                    next = doubled;
                 }
 
                 float[] grown = new float[next];
                 if (Count > 0)
                 {
-                    Array.Copy(Samples, 0, grown, 0, Count);
+                    Array.Copy(Samples, 0, grown, 0, Math.Min(Count, grown.Length));
                 }
                 Samples = grown;
             }

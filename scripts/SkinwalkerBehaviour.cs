@@ -90,10 +90,8 @@
 
         private float ResolveEffectiveMaxDistance()
         {
-            bool dynamicEnabled = SkinwalkerConfig.DynamicVoiceBroadcastRange == null ||
-                                  SkinwalkerConfig.DynamicVoiceBroadcastRange.Value;
             float sourceMax = audioSource != null ? audioSource.maxDistance : 0f;
-            return ComputeEffectiveMaxDistance(sourceMax, dynamicEnabled);
+            return ComputeEffectiveMaxDistance(sourceMax, dynamicEnabled: true);
         }
 
         private void AttemptPlaySoundHostSynced(SkinwalkerNetworkManager netManager)
@@ -229,6 +227,7 @@
                 ? SkinwalkerNetworkManager.Instance.VoiceLineFrequency
                 : SkinwalkerConfig.VoiceLineFrequency.Value;
 
+            frequency = SkinwalkerNetworkManager.SanitizeVoiceFrequency(frequency);
             if (frequency <= 0f)
             {
                 nextTimeToPlayAudio = float.PositiveInfinity;
